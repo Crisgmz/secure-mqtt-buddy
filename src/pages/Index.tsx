@@ -72,6 +72,14 @@ const Index = () => {
     const latestMessage = messages[0];
     setLastUpdate(latestMessage.timestamp);
     
+    // Always add raw message to log
+    setLogEntries(prev => [{
+      id: latestMessage.id,
+      time: latestMessage.timestamp,
+      message: `[${latestMessage.topic}] ${latestMessage.payload}`,
+      type: 'info' as const,
+    }, ...prev].slice(0, 100));
+    
     try {
       const payload = JSON.parse(latestMessage.payload);
       
@@ -99,28 +107,20 @@ const Index = () => {
       if (payload.event) {
         const eventType = payload.event as 'blink' | 'yawn' | 'microsleep' | 'headbob';
         setTimelineEvents(prev => [...prev, { time: new Date(), type: eventType }].slice(-50));
-        
-        // Add to log
-        const logType: 'info' | 'warning' | 'danger' = eventType === 'microsleep' ? 'danger' : eventType === 'yawn' ? 'warning' : 'info';
-        setLogEntries(prev => [{
-          id: `${Date.now()}`,
-          time: new Date(),
-          message: `Evento detectado: ${eventType}`,
-          type: logType,
-        }, ...prev].slice(0, 50));
       }
     } catch {
-      // Handle non-JSON messages
-      console.log('Non-JSON message:', latestMessage.payload);
+      // Non-JSON message already logged above
     }
   }, [messages]);
 
-  // Auto-connect and subscribe on mount
-  useEffect(() => {
-    if (status === 'disconnected') {
+  // Handle manual connection
+  const handleConnectClick = useCallback(() => {
+    if (status === 'connected') {
+      disconnect();
+    } else {
       connect(defaultConfig);
     }
-  }, []);
+  }, [status, connect, disconnect]);
 
   useEffect(() => {
     if (status === 'connected' && subscribedTopics.length === 0) {
@@ -152,6 +152,7 @@ const Index = () => {
           status={status} 
           lastUpdate={lastUpdate}
           onSettingsClick={() => setShowSettings(true)}
+          onConnectClick={handleConnectClick}
         />
         
         {error && (
