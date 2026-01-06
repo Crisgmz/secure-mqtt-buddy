@@ -1,9 +1,31 @@
+import { useState, useEffect, useCallback } from 'react';
 import { useMqtt } from '@/hooks/useMqtt';
-import { ConnectionStatus } from '@/components/ConnectionStatus';
+import { ConnectionHeader } from '@/components/FatigueMonitor/ConnectionHeader';
+import { FatigueLevel } from '@/components/FatigueMonitor/FatigueLevel';
+import { MetricCard } from '@/components/FatigueMonitor/MetricCard';
+import { RealTimeMetrics } from '@/components/FatigueMonitor/RealTimeMetrics';
+import { EventTimeline, TimelineEvent } from '@/components/FatigueMonitor/EventTimeline';
+import { EventLog, LogEntry } from '@/components/FatigueMonitor/EventLog';
+import { PerclosAlert } from '@/components/FatigueMonitor/PerclosAlert';
 import { ConnectionForm } from '@/components/ConnectionForm';
-import { TopicManager } from '@/components/TopicManager';
-import { MessageLog } from '@/components/MessageLog';
-import { Radio } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Eye, AlertTriangle, Clock, PersonStanding } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+interface FatigueData {
+  fatigueLevel: number;
+  ear: number;
+  mar: number;
+  perclos: number;
+  blinksPerMin: number;
+  pitch: number;
+  yaw: number;
+  roll: number;
+  totalBlinks: number;
+  yawns: number;
+  microsleeps: number;
+  headbobs: number;
+}
 
 const Index = () => {
   const {
@@ -14,9 +36,27 @@ const Index = () => {
     connect,
     disconnect,
     subscribe,
-    unsubscribe,
-    clearMessages,
   } = useMqtt();
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
+  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  
+  const [data, setData] = useState<FatigueData>({
+    fatigueLevel: 0,
+    ear: 0,
+    mar: 0,
+    perclos: 0,
+    blinksPerMin: 0,
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    totalBlinks: 0,
+    yawns: 0,
+    microsleeps: 0,
+    headbobs: 0,
+  });
 
   const defaultConfig = {
     host: 'hbc0fc94.ala.us-east-1.emqxsl.com',
@@ -25,72 +65,174 @@ const Index = () => {
     password: 'Noviembre0824@',
   };
 
+  // Process incoming MQTT messages
+  useEffect(() => {
+    if (messages.length === 0) return;
+    
+    const latestMessage = messages[0];
+    setLastUpdate(latestMessage.timestamp);
+    
+    try {
+      const payload = JSON.parse(latestMessage.payload);
+      
+      // Update data based on topic or payload structure
+      setData(prev => {
+        const newData = { ...prev };
+        
+        if (payload.fatigue_level !== undefined) newData.fatigueLevel = payload.fatigue_level;
+        if (payload.ear !== undefined) newData.ear = payload.ear;
+        if (payload.mar !== undefined) newData.mar = payload.mar;
+        if (payload.perclos !== undefined) newData.perclos = payload.perclos;
+        if (payload.blinks_per_min !== undefined) newData.blinksPerMin = payload.blinks_per_min;
+        if (payload.pitch !== undefined) newData.pitch = payload.pitch;
+        if (payload.yaw !== undefined) newData.yaw = payload.yaw;
+        if (payload.roll !== undefined) newData.roll = payload.roll;
+        if (payload.total_blinks !== undefined) newData.totalBlinks = payload.total_blinks;
+        if (payload.yawns !== undefined) newData.yawns = payload.yawns;
+        if (payload.microsleeps !== undefined) newData.microsleeps = payload.microsleeps;
+        if (payload.headbobs !== undefined) newData.headbobs = payload.headbobs;
+        
+        return newData;
+      });
+      
+      // Add events to timeline
+      if (payload.event) {
+        const eventType = payload.event as 'blink' | 'yawn' | 'microsleep' | 'headbob';
+        setTimelineEvents(prev => [...prev, { time: new Date(), type: eventType }].slice(-50));
+        
+        // Add to log
+        const logType: 'info' | 'warning' | 'danger' = eventType === 'microsleep' ? 'danger' : eventType === 'yawn' ? 'warning' : 'info';
+        setLogEntries(prev => [{
+          id: `${Date.now()}`,
+          time: new Date(),
+          message: `Evento detectado: ${eventType}`,
+          type: logType,
+        }, ...prev].slice(0, 50));
+      }
+    } catch {
+      // Handle non-JSON messages
+      console.log('Non-JSON message:', latestMessage.payload);
+    }
+  }, [messages]);
+
+  // Auto-connect and subscribe on mount
+  useEffect(() => {
+    if (status === 'disconnected') {
+      connect(defaultConfig);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status === 'connected' && subscribedTopics.length === 0) {
+      subscribe('fatigue/#');
+    }
+  }, [status, subscribedTopics, subscribe]);
+
+  const handleResetCounters = useCallback(() => {
+    setData(prev => ({
+      ...prev,
+      totalBlinks: 0,
+      yawns: 0,
+      microsleeps: 0,
+      headbobs: 0,
+    }));
+    setTimelineEvents([]);
+    setLogEntries([]);
+  }, []);
+
+  const handleConnect = (config: typeof defaultConfig) => {
+    connect(config);
+    setShowSettings(false);
+  };
+
   return (
     <div className="min-h-screen bg-background">
-      {/* Background glow effect */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-0 left-1/4 w-96 h-96 bg-primary/5 rounded-full blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-accent/5 rounded-full blur-3xl" />
-      </div>
-
-      <div className="relative z-10 container mx-auto px-4 py-8 max-w-6xl">
-        {/* Header */}
-        <header className="mb-8">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg gradient-primary">
-                <Radio className="w-6 h-6 text-primary-foreground" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">
-                  MQTT Subscriber
-                </h1>
-                <p className="text-sm text-muted-foreground">
-                  Monitor de mensajes en tiempo real
-                </p>
-              </div>
-            </div>
-            <ConnectionStatus status={status} />
+      <div className="container mx-auto px-4 py-6 max-w-7xl">
+        <ConnectionHeader 
+          status={status} 
+          lastUpdate={lastUpdate}
+          onSettingsClick={() => setShowSettings(true)}
+        />
+        
+        {error && (
+          <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">
+            <strong>Error:</strong> {error}
           </div>
-          
-          {error && (
-            <div className="mt-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">
-              <strong>Error:</strong> {error}
-            </div>
-          )}
-        </header>
+        )}
 
-        {/* Main content */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left column - Connection & Topics */}
-          <div className="lg:col-span-1 space-y-6">
-            <ConnectionForm
-              status={status}
-              onConnect={connect}
-              onDisconnect={disconnect}
-              defaultConfig={defaultConfig}
-            />
-            <TopicManager
-              subscribedTopics={subscribedTopics}
-              onSubscribe={subscribe}
-              onUnsubscribe={unsubscribe}
-              disabled={status !== 'connected'}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left Column */}
+          <div className="space-y-6">
+            <PerclosAlert perclos={data.perclos} show={data.perclos > 80} />
+            <RealTimeMetrics 
+              ear={data.ear}
+              mar={data.mar}
+              perclos={data.perclos}
+              blinksPerMin={data.blinksPerMin}
+              pitch={data.pitch}
+              yaw={data.yaw}
+              roll={data.roll}
             />
           </div>
 
-          {/* Right column - Messages */}
-          <div className="lg:col-span-2">
-            <MessageLog messages={messages} onClear={clearMessages} />
+          {/* Right Column */}
+          <div className="space-y-6">
+            <FatigueLevel level={data.fatigueLevel} />
+            
+            <div className="grid grid-cols-2 gap-4">
+              <MetricCard 
+                icon={Eye} 
+                value={data.totalBlinks} 
+                label="Total Blinks" 
+                color="text-purple-400"
+              />
+              <MetricCard 
+                icon={AlertTriangle} 
+                value={data.yawns} 
+                label="Bostezos" 
+                color="text-warning"
+              />
+              <MetricCard 
+                icon={Clock} 
+                value={data.microsleeps} 
+                label="Microsueños" 
+                color="text-destructive"
+              />
+              <MetricCard 
+                icon={PersonStanding} 
+                value={data.headbobs} 
+                label="Cabeceos" 
+                color="text-blue-400"
+              />
+            </div>
+
+            <EventTimeline events={timelineEvents} />
+            
+            <Button 
+              className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold py-6"
+              onClick={handleResetCounters}
+            >
+              Reiniciar Contadores
+            </Button>
+            
+            <EventLog entries={logEntries} />
           </div>
         </div>
-
-        {/* Footer */}
-        <footer className="mt-12 text-center text-sm text-muted-foreground">
-          <p>
-            Conectado via WebSocket (WSS) • Puerto 8084
-          </p>
-        </footer>
       </div>
+
+      <Dialog open={showSettings} onOpenChange={setShowSettings}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Configuración MQTT</DialogTitle>
+          </DialogHeader>
+          <ConnectionForm
+            status={status}
+            onConnect={handleConnect}
+            onDisconnect={disconnect}
+            defaultConfig={defaultConfig}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
