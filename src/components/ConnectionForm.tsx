@@ -24,6 +24,7 @@ export function ConnectionForm({
     port: defaultConfig?.port || 8084,
     username: defaultConfig?.username || '',
     password: defaultConfig?.password || '',
+    topic: defaultConfig?.topic || '',
   });
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -90,14 +91,27 @@ export function ConnectionForm({
             </div>
             <div className="space-y-2">
               <Label htmlFor="password" className="text-sm text-muted-foreground">
-                Contraseña
+                ContraseÃ±a
               </Label>
               <Input
                 id="password"
                 type="password"
                 value={config.password}
                 onChange={(e) => setConfig({ ...config, password: e.target.value })}
-                placeholder="••••••••"
+                placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                disabled={isConnected}
+                className="font-mono text-sm"
+              />
+            </div>
+            <div className="space-y-2 md:col-span-2">
+              <Label htmlFor="topic" className="text-sm text-muted-foreground">
+                Topic
+              </Label>
+              <Input
+                id="topic"
+                value={config.topic ?? ''}
+                onChange={(e) => setConfig({ ...config, topic: e.target.value })}
+                placeholder="fatigue/#"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />

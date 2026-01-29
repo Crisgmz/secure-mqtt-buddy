@@ -31,11 +31,9 @@ const Index = () => {
   const {
     status,
     messages,
-    subscribedTopics,
     error,
     connect,
     disconnect,
-    subscribe,
   } = useMqtt();
 
   const [showSettings, setShowSettings] = useState(false);
@@ -63,6 +61,7 @@ const Index = () => {
     port: 8084,
     username: 'Cristian',
     password: 'Noviembre0824@',
+    topic: 'fatigue/#',
   };
 
   // Process incoming MQTT messages
@@ -121,12 +120,6 @@ const Index = () => {
       connect(defaultConfig);
     }
   }, [status, connect, disconnect]);
-
-  useEffect(() => {
-    if (status === 'connected' && subscribedTopics.length === 0) {
-      subscribe('fatigue/#');
-    }
-  }, [status, subscribedTopics, subscribe]);
 
   const handleResetCounters = useCallback(() => {
     setData(prev => ({

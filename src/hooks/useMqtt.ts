@@ -29,6 +29,7 @@ export interface MqttConfig {
   username: string;
   password: string;
   clientId?: string;
+  topic?: string;
 }
 
 export function useMqtt(): UseMqttReturn {
@@ -48,6 +49,7 @@ export function useMqtt(): UseMqttReturn {
 
     const clientId = config.clientId || `mqtt_client_${Math.random().toString(16).substring(2, 10)}`;
     const url = `wss://${config.host}:${config.port}/mqtt`;
+    const connectionTopic = config.topic?.trim();
 
     const client = mqtt.connect(url, {
       clientId,
@@ -61,10 +63,19 @@ export function useMqtt(): UseMqttReturn {
     client.on('connect', () => {
       setStatus('connected');
       setError(null);
-      // Re-subscribe to previous topics
-      subscribedTopics.forEach(topic => {
+      // Re-subscribe to previous topics plus the connection topic
+      const topicsToSubscribe = [
+        ...subscribedTopics,
+        ...(connectionTopic ? [connectionTopic] : []),
+      ];
+      topicsToSubscribe.forEach(topic => {
         client.subscribe(topic);
       });
+      if (connectionTopic) {
+        setSubscribedTopics(prev => 
+          prev.includes(connectionTopic) ? prev : [...prev, connectionTopic]
+        );
+      }
     });
 
     client.on('error', (err) => {
