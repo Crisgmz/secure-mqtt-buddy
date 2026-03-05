@@ -11,20 +11,53 @@ import { ConnectionForm } from '@/components/ConnectionForm';
 import { Button } from '@/components/ui/button';
 import { Eye, AlertTriangle, Clock, PersonStanding } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  dashboardStorageConfig,
+  loadDashboardState,
+  saveDashboardState,
+  type FatigueData,
+} from '@/lib/dashboardStorage';
 
-interface FatigueData {
-  fatigueLevel: number;
-  ear: number;
-  mar: number;
-  perclos: number;
-  blinksPerMin: number;
-  pitch: number;
-  yaw: number;
-  roll: number;
-  totalBlinks: number;
-  yawns: number;
-  microsleeps: number;
-  headbobs: number;
+const defaultConfig = {
+  host: 'hbc0fc94.ala.us-east-1.emqxsl.com',
+  port: 8084,
+  username: 'Cristian',
+  password: 'Noviembre0824@',
+  topic: 'fatigue/#',
+};
+
+function getNumericField(payload: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function normalizeEventType(value: unknown): TimelineEvent['type'] | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'blink' || normalized === 'yawn' || normalized === 'microsleep' || normalized === 'headbob') {
+    return normalized;
+  }
+  return null;
+}
+
+function getLogType(payload: Record<string, unknown>): LogEntry['type'] {
+  const fatigueLevel = getNumericField(payload, ['fatigue_level', 'fatigueLevel']) ?? 0;
+  const perclos = getNumericField(payload, ['perclos']) ?? 0;
+
+  if (fatigueLevel >= 80 || perclos >= 80) return 'danger';
+  if (fatigueLevel >= 60 || perclos >= 60) return 'warning';
+  return 'info';
 }
 
 const Index = () => {
@@ -37,32 +70,11 @@ const Index = () => {
   } = useMqtt();
 
   const [showSettings, setShowSettings] = useState(false);
-  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
-  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
-  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
-  
-  const [data, setData] = useState<FatigueData>({
-    fatigueLevel: 0,
-    ear: 0,
-    mar: 0,
-    perclos: 0,
-    blinksPerMin: 0,
-    pitch: 0,
-    yaw: 0,
-    roll: 0,
-    totalBlinks: 0,
-    yawns: 0,
-    microsleeps: 0,
-    headbobs: 0,
-  });
-
-  const defaultConfig = {
-    host: 'hbc0fc94.ala.us-east-1.emqxsl.com',
-    port: 8084,
-    username: 'Cristian',
-    password: 'Noviembre0824@',
-    topic: 'fatigue/#',
-  };
+  const [initialState] = useState(() => loadDashboardState());
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(initialState.lastUpdate);
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>(initialState.timelineEvents);
+  const [logEntries, setLogEntries] = useState<LogEntry[]>(initialState.logEntries);
+  const [data, setData] = useState<FatigueData>(initialState.data);
 
   // Process incoming MQTT messages
   useEffect(() => {
@@ -77,40 +89,74 @@ const Index = () => {
       time: latestMessage.timestamp,
       message: `[${latestMessage.topic}] ${latestMessage.payload}`,
       type: 'info' as const,
-    }, ...prev].slice(0, 100));
+    }, ...prev].slice(0, dashboardStorageConfig.maxLogEntries));
     
     try {
-      const payload = JSON.parse(latestMessage.payload);
+      const payload = JSON.parse(latestMessage.payload) as Record<string, unknown>;
+      if (typeof payload !== 'object' || payload === null) return;
       
       // Update data based on topic or payload structure
       setData(prev => {
         const newData = { ...prev };
         
-        if (payload.fatigue_level !== undefined) newData.fatigueLevel = payload.fatigue_level;
-        if (payload.ear !== undefined) newData.ear = payload.ear;
-        if (payload.mar !== undefined) newData.mar = payload.mar;
-        if (payload.perclos !== undefined) newData.perclos = payload.perclos;
-        if (payload.blinks_per_min !== undefined) newData.blinksPerMin = payload.blinks_per_min;
-        if (payload.pitch !== undefined) newData.pitch = payload.pitch;
-        if (payload.yaw !== undefined) newData.yaw = payload.yaw;
-        if (payload.roll !== undefined) newData.roll = payload.roll;
-        if (payload.total_blinks !== undefined) newData.totalBlinks = payload.total_blinks;
-        if (payload.yawns !== undefined) newData.yawns = payload.yawns;
-        if (payload.microsleeps !== undefined) newData.microsleeps = payload.microsleeps;
-        if (payload.headbobs !== undefined) newData.headbobs = payload.headbobs;
+        const fatigueLevel = getNumericField(payload, ['fatigue_level', 'fatigueLevel']);
+        const ear = getNumericField(payload, ['ear']);
+        const mar = getNumericField(payload, ['mar']);
+        const perclos = getNumericField(payload, ['perclos']);
+        const blinksPerMin = getNumericField(payload, ['blinks_per_min', 'blinksPerMin']);
+        const pitch = getNumericField(payload, ['pitch']);
+        const yaw = getNumericField(payload, ['yaw']);
+        const roll = getNumericField(payload, ['roll']);
+        const totalBlinks = getNumericField(payload, ['total_blinks', 'totalBlinks']);
+        const yawns = getNumericField(payload, ['yawns']);
+        const microsleeps = getNumericField(payload, ['microsleeps']);
+        const headbobs = getNumericField(payload, ['headbobs']);
+
+        if (fatigueLevel !== undefined) newData.fatigueLevel = fatigueLevel;
+        if (ear !== undefined) newData.ear = ear;
+        if (mar !== undefined) newData.mar = mar;
+        if (perclos !== undefined) newData.perclos = perclos;
+        if (blinksPerMin !== undefined) newData.blinksPerMin = blinksPerMin;
+        if (pitch !== undefined) newData.pitch = pitch;
+        if (yaw !== undefined) newData.yaw = yaw;
+        if (roll !== undefined) newData.roll = roll;
+        if (totalBlinks !== undefined) newData.totalBlinks = totalBlinks;
+        if (yawns !== undefined) newData.yawns = yawns;
+        if (microsleeps !== undefined) newData.microsleeps = microsleeps;
+        if (headbobs !== undefined) newData.headbobs = headbobs;
         
         return newData;
       });
+
+      setLogEntries(prev => {
+        const updated = [...prev];
+        if (updated.length > 0) {
+          updated[0] = { ...updated[0], type: getLogType(payload) };
+        }
+        return updated;
+      });
       
       // Add events to timeline
-      if (payload.event) {
-        const eventType = payload.event as 'blink' | 'yawn' | 'microsleep' | 'headbob';
-        setTimelineEvents(prev => [...prev, { time: new Date(), type: eventType }].slice(-50));
+      const eventType = normalizeEventType(payload.event ?? payload.event_type ?? payload.eventType);
+      if (eventType) {
+        setTimelineEvents(prev =>
+          [...prev, { time: latestMessage.timestamp, type: eventType }].slice(-dashboardStorageConfig.maxTimelineEvents),
+        );
       }
     } catch {
       // Non-JSON message already logged above
     }
   }, [messages]);
+
+  // Persist dashboard state so data saved in the browser database is always reflected after reload.
+  useEffect(() => {
+    saveDashboardState({
+      data,
+      timelineEvents,
+      logEntries,
+      lastUpdate,
+    });
+  }, [data, timelineEvents, logEntries, lastUpdate]);
 
   // Handle manual connection
   const handleConnectClick = useCallback(() => {
