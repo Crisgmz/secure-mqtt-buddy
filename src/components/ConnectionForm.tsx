@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Switch } from '@/components/ui/switch';
 import { Settings, Power, PowerOff } from 'lucide-react';
 import type { MqttConfig, ConnectionStatus } from '@/hooks/useMqtt';
 
@@ -24,8 +25,38 @@ export function ConnectionForm({
     port: defaultConfig?.port || 8084,
     username: defaultConfig?.username || '',
     password: defaultConfig?.password || '',
+    clientId: defaultConfig?.clientId || '',
     topic: defaultConfig?.topic || '',
+    transport: 'websockets',
+    tls: defaultConfig?.tls ?? true,
+    wsPath: defaultConfig?.wsPath || '/mqtt',
+    qos: defaultConfig?.qos ?? 1,
   });
+
+  useEffect(() => {
+    setConfig({
+      host: defaultConfig?.host || '',
+      port: defaultConfig?.port || 8084,
+      username: defaultConfig?.username || '',
+      password: defaultConfig?.password || '',
+      clientId: defaultConfig?.clientId || '',
+      topic: defaultConfig?.topic || '',
+      transport: 'websockets',
+      tls: defaultConfig?.tls ?? true,
+      wsPath: defaultConfig?.wsPath || '/mqtt',
+      qos: defaultConfig?.qos ?? 1,
+    });
+  }, [
+    defaultConfig?.clientId,
+    defaultConfig?.host,
+    defaultConfig?.password,
+    defaultConfig?.port,
+    defaultConfig?.qos,
+    defaultConfig?.tls,
+    defaultConfig?.topic,
+    defaultConfig?.username,
+    defaultConfig?.wsPath,
+  ]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,7 +74,7 @@ export function ConnectionForm({
       <CardHeader className="pb-4">
         <CardTitle className="flex items-center gap-2 text-lg font-semibold">
           <Settings className="w-5 h-5 text-primary" />
-          Configuración de Conexión
+          Configuracion de conexion
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -57,7 +88,7 @@ export function ConnectionForm({
                 id="host"
                 value={config.host}
                 onChange={(e) => setConfig({ ...config, host: e.target.value })}
-                placeholder="broker.emqx.io"
+                placeholder="hbc0fc94.ala.us-east-1.emqxsl.com"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
@@ -84,42 +115,95 @@ export function ConnectionForm({
                 id="username"
                 value={config.username}
                 onChange={(e) => setConfig({ ...config, username: e.target.value })}
-                placeholder="username"
+                placeholder="Cristian"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
             </div>
             <div className="space-y-2">
               <Label htmlFor="password" className="text-sm text-muted-foreground">
-                ContraseÃ±a
+                Contrasena
               </Label>
               <Input
                 id="password"
                 type="password"
                 value={config.password}
                 onChange={(e) => setConfig({ ...config, password: e.target.value })}
-                placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                placeholder="Noviembre0824@"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
             </div>
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="topic" className="text-sm text-muted-foreground">
-                Topic
+                Tema MQTT
               </Label>
               <Input
                 id="topic"
                 value={config.topic ?? ''}
                 onChange={(e) => setConfig({ ...config, topic: e.target.value })}
-                placeholder="fatigue/#"
+                placeholder="fleet/+/telemetry"
                 disabled={isConnected}
                 className="font-mono text-sm"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="clientId" className="text-sm text-muted-foreground">
+                ID de cliente
+              </Label>
+              <Input
+                id="clientId"
+                value={config.clientId ?? ''}
+                onChange={(e) => setConfig({ ...config, clientId: e.target.value })}
+                placeholder="somnoalert-admin-web-01"
+                disabled={isConnected}
+                className="font-mono text-sm"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="wsPath" className="text-sm text-muted-foreground">
+                Ruta WebSocket
+              </Label>
+              <Input
+                id="wsPath"
+                value={config.wsPath ?? '/mqtt'}
+                onChange={(e) => setConfig({ ...config, wsPath: e.target.value })}
+                placeholder="/mqtt"
+                disabled={isConnected}
+                className="font-mono text-sm"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="qos" className="text-sm text-muted-foreground">
+                QoS
+              </Label>
+              <Input
+                id="qos"
+                type="number"
+                min={0}
+                max={2}
+                value={config.qos ?? 1}
+                onChange={(e) => setConfig({ ...config, qos: Number(e.target.value) || 0 })}
+                disabled={isConnected}
+                className="font-mono text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-4 py-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium">TLS habilitado</p>
+                <p className="text-xs text-muted-foreground">Usa `wss://` para EMQX Cloud.</p>
+              </div>
+              <Switch
+                checked={config.tls ?? true}
+                onCheckedChange={(checked) => setConfig({ ...config, tls: checked })}
+                disabled={isConnected}
               />
             </div>
           </div>
           <Button
             type="submit"
             className={isConnected ? 'w-full bg-destructive hover:bg-destructive/90' : 'w-full gradient-primary hover:opacity-90'}
+            disabled={!config.host.trim() || !config.topic?.trim()}
           >
             {isConnected ? (
               <>

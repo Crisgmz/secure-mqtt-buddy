@@ -25,7 +25,7 @@ export function EventTimeline({ events }: EventTimelineProps) {
       labels.push(time.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     }
     return labels;
-  }, [events]);
+  }, []);
 
   const recentEvents = useMemo(() => {
     const now = Date.now();

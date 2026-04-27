@@ -6,51 +6,58 @@
 
 @layer base {
   :root {
-    --background: 220 20% 10%;
-    --foreground: 210 40% 96%;
+    --background: 0 0% 100%;
+    --foreground: 215 15% 12%;
 
-    --card: 220 18% 13%;
-    --card-foreground: 210 40% 96%;
+    --card: 210 20% 98%;
+    --card-foreground: 215 15% 12%;
 
-    --popover: 220 18% 13%;
-    --popover-foreground: 210 40% 96%;
+    --popover: 210 20% 98%;
+    --popover-foreground: 215 15% 12%;
 
-    --primary: 175 80% 45%;
-    --primary-foreground: 220 20% 10%;
+    --sidebar: 210 20% 96%;
+    --sidebar-foreground: 215 15% 12%;
+    --sidebar-border: 210 15% 85%;
+    --sidebar-ring: 207 90% 55%;
+    --sidebar-accent: 207 90% 55%;
+    --sidebar-accent-foreground: 0 0% 100%;
 
-    --secondary: 220 15% 18%;
-    --secondary-foreground: 210 40% 90%;
+    --primary: 207 90% 55%;
+    --primary-foreground: 0 0% 100%;
 
-    --muted: 220 15% 20%;
-    --muted-foreground: 215 20% 55%;
+    --secondary: 220 30% 94%;
+    --secondary-foreground: 215 15% 12%;
 
-    --accent: 175 70% 35%;
-    --accent-foreground: 210 40% 98%;
+    --muted: 210 25% 93%;
+    --muted-foreground: 215 15% 45%;
 
-    --destructive: 0 70% 50%;
-    --destructive-foreground: 210 40% 98%;
+    --accent: 207 90% 55%;
+    --accent-foreground: 0 0% 100%;
 
-    --success: 145 70% 45%;
-    --success-foreground: 220 20% 10%;
+    --destructive: 0 80% 60%;
+    --destructive-foreground: 0 0% 100%;
 
-    --warning: 38 92% 50%;
-    --warning-foreground: 220 20% 10%;
+    --success: 145 75% 45%;
+    --success-foreground: 0 0% 100%;
 
-    --border: 220 15% 22%;
-    --input: 220 15% 18%;
-    --ring: 175 80% 45%;
+    --warning: 40 95% 62%;
+    --warning-foreground: 215 15% 12%;
+
+    --border: 210 20% 90%;
+    --input: 210 20% 95%;
+    --ring: 207 90% 55%;
 
     --radius: 0.75rem;
 
     --font-sans: 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
 
-    --gradient-primary: linear-gradient(135deg, hsl(175 80% 45%), hsl(190 80% 35%));
-    --gradient-card: linear-gradient(180deg, hsl(220 18% 15%), hsl(220 18% 11%));
-    --gradient-glow: radial-gradient(ellipse at center, hsl(175 80% 45% / 0.15), transparent 70%);
+    --gradient-primary: linear-gradient(135deg, hsl(207 90% 55%), hsl(200 80% 55%));
+    --gradient-card: linear-gradient(180deg, hsl(210 20% 98%), hsl(210 20% 95%));
+    --gradient-glow: radial-gradient(ellipse at center, hsl(207 90% 55% / 0.15), transparent 70%);
 
-    --shadow-glow: 0 0 30px hsl(175 80% 45% / 0.3);
-    --shadow-card: 0 4px 24px hsl(0 0% 0% / 0.4);
+    --shadow-glow: 0 0 30px hsl(207 90% 55% / 0.3);
+    --shadow-card: 0 4px 24px hsl(0 0% 0% / 0.08);
   }
 }
 

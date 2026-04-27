@@ -24,7 +24,7 @@ function MetricItem({ label, value, color = 'text-primary' }: MetricItemProps) {
 }
 
 export function RealTimeMetrics({ ear, mar, perclos, blinksPerMin, pitch, yaw, roll }: RealTimeMetricsProps) {
-  const perclosColor = perclos > 80 ? 'text-destructive' : perclos > 50 ? 'text-warning' : 'text-success';
+  const perclosColor = perclos >= 35 ? 'text-destructive' : perclos >= 25 ? 'text-warning' : 'text-success';
   
   return (
     <div className="bg-card rounded-xl p-4 border border-border">
@@ -33,7 +33,7 @@ export function RealTimeMetrics({ ear, mar, perclos, blinksPerMin, pitch, yaw, r
         <MetricItem label="EAR" value={ear.toFixed(3)} />
         <MetricItem label="MAR" value={mar.toFixed(3)} />
         <MetricItem label="PERCLOS" value={`${perclos.toFixed(1)}%`} color={perclosColor} />
-        <MetricItem label="Blinks/min" value={blinksPerMin.toFixed(1)} />
+        <MetricItem label="Parpadeos/min" value={blinksPerMin.toFixed(1)} />
         <MetricItem label="Pitch" value={pitch.toFixed(1)} />
         <MetricItem label="Yaw/Roll" value={`${yaw.toFixed(1)} / ${roll.toFixed(1)}`} />
       </div>

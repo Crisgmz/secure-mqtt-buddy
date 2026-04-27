@@ -33,7 +33,7 @@ export function TopicManager({
       <CardHeader className="pb-4">
         <CardTitle className="flex items-center gap-2 text-lg font-semibold">
           <Radio className="w-5 h-5 text-primary" />
-          Topics Suscritos
+          Temas suscritos
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -57,7 +57,7 @@ export function TopicManager({
         <div className="flex flex-wrap gap-2 min-h-[40px]">
           {subscribedTopics.length === 0 ? (
             <p className="text-sm text-muted-foreground italic">
-              No hay topics suscritos
+              No hay temas suscritos
             </p>
           ) : (
             subscribedTopics.map((topic) => (

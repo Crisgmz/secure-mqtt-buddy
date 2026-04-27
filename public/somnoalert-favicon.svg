@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title>SomnoAlert</title>
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#bg)" />
+  <path
+    d="M20 25c0-4.4 3.6-8 8-8h8c4.4 0 8 3.6 8 8h-8c0-1.1-.9-2-2-2h-8c-1.1 0-2 .9-2 2s.9 2 2 2h8c4.4 0 8 3.6 8 8s-3.6 8-8 8h-8c-4.4 0-8-3.6-8-8h8c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2s-.9-2-2-2h-8c-4.4 0-8-3.6-8-8Z"
+    fill="#ffffff"
+  />
+</svg>

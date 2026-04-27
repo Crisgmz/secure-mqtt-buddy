@@ -44,17 +44,17 @@ export function ConnectionHeader({ status, lastUpdate, onSettingsClick, onConnec
           {isConnected ? (
             <span className="flex items-center gap-1 text-xs text-success">
               <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
-              Connected
+              Conectado
             </span>
           ) : (
             <span className="flex items-center gap-1 text-xs text-destructive">
               <span className="w-2 h-2 rounded-full bg-destructive" />
-              Disconnected
+              Desconectado
             </span>
           )}
         </div>
         <div className="text-xs text-muted-foreground hidden sm:block">
-          Last Update: {lastUpdate ? lastUpdate.toLocaleTimeString('es-ES') : '-'}
+          Ultima actualizacion: {lastUpdate ? lastUpdate.toLocaleTimeString('es-ES') : '-'}
         </div>
         <Button variant="ghost" size="icon" onClick={onSettingsClick}>
           <Settings className="w-5 h-5" />

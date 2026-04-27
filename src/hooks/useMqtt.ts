@@ -30,6 +30,10 @@ export interface MqttConfig {
   password: string;
   clientId?: string;
   topic?: string;
+  transport?: 'websockets';
+  tls?: boolean;
+  wsPath?: string;
+  qos?: number;
 }
 
 export function useMqtt(): UseMqttReturn {
@@ -38,6 +42,11 @@ export function useMqtt(): UseMqttReturn {
   const [subscribedTopics, setSubscribedTopics] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const clientRef = useRef<MqttClient | null>(null);
+  const subscribedTopicsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    subscribedTopicsRef.current = subscribedTopics;
+  }, [subscribedTopics]);
 
   const connect = useCallback((config: MqttConfig) => {
     if (clientRef.current) {
@@ -48,14 +57,19 @@ export function useMqtt(): UseMqttReturn {
     setError(null);
 
     const clientId = config.clientId || `mqtt_client_${Math.random().toString(16).substring(2, 10)}`;
-    const url = `wss://${config.host}:${config.port}/mqtt`;
+    const tls = config.tls ?? true;
+    const protocol = tls ? 'wss' : 'ws';
+    const wsPath = config.wsPath?.trim() ? config.wsPath.trim() : '/mqtt';
+    const normalizedWsPath = wsPath.startsWith('/') ? wsPath : `/${wsPath}`;
+    const url = `${protocol}://${config.host}:${config.port}${normalizedWsPath}`;
     const connectionTopic = config.topic?.trim();
+    const qos = config.qos ?? 1;
 
     const client = mqtt.connect(url, {
       clientId,
       username: config.username,
       password: config.password,
-      protocol: 'wss',
+      protocol,
       reconnectPeriod: 5000,
       connectTimeout: 10000,
     });
@@ -63,17 +77,15 @@ export function useMqtt(): UseMqttReturn {
     client.on('connect', () => {
       setStatus('connected');
       setError(null);
-      // Re-subscribe to previous topics plus the connection topic
-      const topicsToSubscribe = [
-        ...subscribedTopics,
-        ...(connectionTopic ? [connectionTopic] : []),
-      ];
-      topicsToSubscribe.forEach(topic => {
-        client.subscribe(topic);
+      const topicsToSubscribe = Array.from(
+        new Set([...subscribedTopicsRef.current, ...(connectionTopic ? [connectionTopic] : [])]),
+      );
+      topicsToSubscribe.forEach((topic) => {
+        client.subscribe(topic, { qos });
       });
       if (connectionTopic) {
-        setSubscribedTopics(prev => 
-          prev.includes(connectionTopic) ? prev : [...prev, connectionTopic]
+        setSubscribedTopics((prev) =>
+          prev.includes(connectionTopic) ? prev : [...prev, connectionTopic],
         );
       }
     });
@@ -84,9 +96,7 @@ export function useMqtt(): UseMqttReturn {
     });
 
     client.on('close', () => {
-      if (status !== 'error') {
-        setStatus('disconnected');
-      }
+      setStatus((currentStatus) => (currentStatus === 'error' ? currentStatus : 'disconnected'));
     });
 
     client.on('message', (topic, payload, packet) => {
@@ -101,7 +111,7 @@ export function useMqtt(): UseMqttReturn {
     });
 
     clientRef.current = client;
-  }, [subscribedTopics, status]);
+  }, []);
 
   const disconnect = useCallback(() => {
     if (clientRef.current) {
@@ -116,7 +126,7 @@ export function useMqtt(): UseMqttReturn {
     if (!topic.trim()) return;
     
     if (clientRef.current && clientRef.current.connected) {
-      clientRef.current.subscribe(topic, (err) => {
+      clientRef.current.subscribe(topic, { qos: 1 }, (err) => {
         if (!err) {
           setSubscribedTopics(prev => 
             prev.includes(topic) ? prev : [...prev, topic]

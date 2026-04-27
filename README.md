@@ -1,73 +1,70 @@
-# Welcome to your Lovable project
+# SomnoAlert Admin Panel
 
-## Project info
+Panel administrativo web para SomnoAlert con dos fuentes de datos:
 
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
+- MQTT WebSocket/TLS para monitoreo en tiempo real.
+- Supabase/Postgres para historial operativo, sesiones, alertas y analitica.
 
-## How can I edit this code?
+## Lo que hace esta version
 
-There are several ways of editing your application.
+- Elimina el seeded mock y el estado persistido de demo anterior.
+- Lee telemetria real con el payload actual de SomnoAlert.
+- Respeta `WebSockets + TLS + wsPath` para EMQX.
+- Calcula online/offline por `ts < 20s`.
+- Consolida monitoreo en vivo, feed de alertas, sesiones y perfilado de conductores.
+- Consulta `telemetry_raw`, `sessions`, `events`, `emergency_alerts` y `metrics_summary` por REST desde Supabase.
 
-**Use Lovable**
+## Variables de entorno
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
+Copia `.env.example` a tu archivo local de entorno y completa los valores:
 
-Changes made via Lovable will be committed automatically to this repo.
+```bash
+cp .env.example .env.local
+```
 
-**Use your preferred IDE**
+Variables esperadas:
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+```env
+VITE_EMQX_HOST=hbc0fc94.ala.us-east-1.emqxsl.com
+VITE_EMQX_PORT=8084
+VITE_EMQX_USERNAME=<usuario>
+VITE_EMQX_PASSWORD=<password>
+VITE_EMQX_TLS=true
+VITE_MQTT_TRANSPORT=websockets
+VITE_MQTT_WS_PATH=/mqtt
+VITE_MQTT_SUBSCRIBE_TOPIC=fleet/+/telemetry
+VITE_MQTT_QOS=1
+VITE_MQTT_CLIENT_ID=somnoalert-admin-web-01
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+VITE_SUPABASE_URL=https://<project>.supabase.co
+VITE_SUPABASE_ANON_KEY=<anon-key>
+VITE_SUPABASE_SCHEMA=public
+```
 
-Follow these steps:
+Importante:
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+- No pongas `SUPABASE_SERVICE_ROLE_KEY` en este frontend.
+- No expongas credenciales MQTT administrativas en un despliegue publico sin controles adicionales.
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+## Desarrollo
 
-# Step 3: Install the necessary dependencies.
-npm i
-
-# Step 4: Start the development server with auto-reloading and an instant preview.
+```bash
+npm install
 npm run dev
 ```
 
-**Edit a file directly in GitHub**
+## Validacion
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+```bash
+npm run lint
+npm run build
+```
 
-**Use GitHub Codespaces**
+Hoy el proyecto valida con:
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+- `npm run build` exitoso.
+- `npm run lint` sin errores; quedan advertencias heredadas del scaffold de componentes `ui/*` sobre Fast Refresh.
 
-## What technologies are used for this project?
+## Siguiente paso recomendado
 
-This project is built with:
-
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
-
-## How can I deploy this project?
-
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+Para produccion, mantengan este panel leyendo historico con `VITE_SUPABASE_ANON_KEY` y evalúen mover la suscripcion MQTT a un backend administrativo seguro si no quieren exponer credenciales de broker al navegador.

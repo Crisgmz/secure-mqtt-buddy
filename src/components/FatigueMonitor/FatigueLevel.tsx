@@ -5,9 +5,11 @@ interface FatigueLevelProps {
 }
 
 const getStatus = (level: number) => {
-  if (level < 30) return { label: 'NORMAL', color: 'bg-success' };
-  if (level < 60) return { label: 'ADVERTENCIA', color: 'bg-warning' };
-  return { label: 'PELIGRO', color: 'bg-destructive' };
+  if (level < 20) return { label: 'NIVEL 0 - NORMAL', color: 'bg-success' };
+  if (level < 40) return { label: 'NIVEL 1 - FATIGA', color: 'bg-warning' };
+  if (level < 60) return { label: 'NIVEL 2 - SOMNOLENCIA', color: 'bg-warning' };
+  if (level < 80) return { label: 'NIVEL 3 - CRITICO', color: 'bg-destructive' };
+  return { label: 'NIVEL 4 - EMERGENCIA', color: 'bg-destructive' };
 };
 
 export function FatigueLevel({ level }: FatigueLevelProps) {

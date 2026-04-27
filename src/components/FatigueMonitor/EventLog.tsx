@@ -18,10 +18,10 @@ const typeColors: Record<string, string> = {
 export function EventLog({ entries }: EventLogProps) {
   return (
     <div className="bg-card rounded-xl p-4 border border-border">
-      <h3 className="text-lg font-semibold mb-3">Event Log</h3>
+      <h3 className="text-lg font-semibold mb-3">Registro de eventos</h3>
       <div className="space-y-2 max-h-32 overflow-y-auto">
         {entries.length === 0 ? (
-          <p className="text-center text-muted-foreground py-4">No recent events</p>
+          <p className="text-center text-muted-foreground py-4">No hay eventos recientes</p>
         ) : (
           entries.slice(0, 10).map((entry) => (
             <div key={entry.id} className="flex items-start gap-2 text-sm">
