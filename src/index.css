@@ -52,11 +52,6 @@
     --font-sans: 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
 
-    --gradient-primary: linear-gradient(135deg, hsl(207 90% 55%), hsl(200 80% 55%));
-    --gradient-card: linear-gradient(180deg, hsl(210 20% 98%), hsl(210 20% 95%));
-    --gradient-glow: radial-gradient(ellipse at center, hsl(207 90% 55% / 0.15), transparent 70%);
-
-    --shadow-glow: 0 0 30px hsl(207 90% 55% / 0.3);
     --shadow-card: 0 4px 24px hsl(0 0% 0% / 0.08);
   }
 }
@@ -76,16 +71,12 @@
 }
 
 @layer utilities {
-  .glow-primary {
-    box-shadow: var(--shadow-glow);
-  }
-
   .gradient-primary {
-    background: var(--gradient-primary);
+    @apply bg-primary;
   }
 
   .gradient-card {
-    background: var(--gradient-card);
+    @apply bg-card;
   }
 
   .animate-pulse-glow {

@@ -32,7 +32,7 @@ VITE_EMQX_PASSWORD=<password>
 VITE_EMQX_TLS=true
 VITE_MQTT_TRANSPORT=websockets
 VITE_MQTT_WS_PATH=/mqtt
-VITE_MQTT_SUBSCRIBE_TOPIC=fleet/+/telemetry
+VITE_MQTT_SUBSCRIBE_TOPIC=test/connection
 VITE_MQTT_QOS=1
 VITE_MQTT_CLIENT_ID=somnoalert-admin-web-01
 
@@ -45,6 +45,10 @@ Importante:
 
 - No pongas `SUPABASE_SERVICE_ROLE_KEY` en este frontend.
 - No expongas credenciales MQTT administrativas en un despliegue publico sin controles adicionales.
+- Si Supabase responde `200` pero devuelve `[]` en todas las tablas, casi siempre significa una de estas dos cosas:
+  1. La app apunta a otro proyecto distinto al que recibe las inserciones.
+  2. El rol `anon` no tiene policies `SELECT` sobre las tablas historicas.
+- Hay un script listo en [supabase/historical_read_access.sql](/Users/cristiangomez/dev/secure-mqtt-buddy/supabase/historical_read_access.sql:1) para habilitar lectura historica desde este frontend usando `VITE_SUPABASE_ANON_KEY`.
 
 ## Desarrollo
 

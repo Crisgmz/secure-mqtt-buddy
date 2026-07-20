@@ -31,34 +31,50 @@ export interface SessionRow {
 export interface EventRow {
   id?: number | string;
   session_id?: string | null;
-  vehicle_id?: string | null;
-  driver_id?: string | null;
   event_type?: string | null;
+  severity_level?: number | string | null;
   severity?: number | string | null;
   fatigue_score?: number | null;
+  param_id?: string | null;
+  param_value?: number | string | null;
   parameter_value?: number | string | null;
   duration_ms?: number | null;
   ts?: string | null;
+  payload?: unknown;
+  created_at?: string | null;
 }
 
 export interface EmergencyAlertRow {
   id?: number | string;
   session_id?: string | null;
-  vehicle_id?: string | null;
-  driver_id?: string | null;
   emergency_type?: string | null;
+  trigger_params?: unknown;
+  duration_seconds?: number | null;
+  resolved_at?: string | null;
+  resolution_type?: string | null;
   fatigue_score?: number | null;
   ts?: string | null;
+  payload?: unknown;
+  created_at?: string | null;
 }
 
 export interface MetricSummaryRow {
   id?: number | string;
   session_id?: string | null;
-  vehicle_id?: string | null;
-  driver_id?: string | null;
   ts?: string | null;
+  avg_ear?: number | null;
+  avg_mar?: number | null;
+  avg_pitch?: number | null;
   fatigue_score?: number | null;
+  fatigue_level?: number | null;
+  fatigue_label?: string | null;
   perclos?: number | null;
+  blink_freq?: number | null;
+  illumination?: string | null;
+  time_on_task?: number | null;
+  monotony_index?: number | null;
+  payload?: unknown;
+  created_at?: string | null;
 }
 
 function getEnvValue(value: string | boolean | undefined): string {
@@ -151,6 +167,23 @@ export function fetchRecentTelemetry(config: SupabaseConfig, limit = 100): Promi
   });
 }
 
+export function fetchTelemetryRange(
+  config: SupabaseConfig,
+  fromIso: string,
+  toIso: string,
+  limit = 5000,
+): Promise<TelemetryRawRow[]> {
+  return fetchRowsWithRange<TelemetryRawRow>(
+    config,
+    'telemetry_raw',
+    { select: '*', order: 'ts.desc', limit: String(limit) },
+    [
+      ['ts', `gte.${fromIso}`],
+      ['ts', `lte.${toIso}`],
+    ],
+  );
+}
+
 export function fetchActiveSessions(config: SupabaseConfig): Promise<SessionRow[]> {
   return fetchRows<SessionRow>(config, 'sessions', {
     select: '*',
@@ -167,7 +200,8 @@ export function fetchSessionsSince(
 ): Promise<SessionRow[]> {
   return fetchRows<SessionRow>(config, 'sessions', {
     select: '*',
-    start_time: `gte.${sinceIso}`,
+    start_time: `lte.${new Date().toISOString()}`,
+    or: `(end_time.is.null,end_time.gte.${sinceIso})`,
     order: 'start_time.desc',
     limit: String(limit),
   });
@@ -218,15 +252,13 @@ export function fetchSessionsRange(
   toIso: string,
   limit = 500,
 ): Promise<SessionRow[]> {
-  return fetchRowsWithRange<SessionRow>(
-    config,
-    'sessions',
-    { select: '*', order: 'start_time.desc', limit: String(limit) },
-    [
-      ['start_time', `gte.${fromIso}`],
-      ['start_time', `lte.${toIso}`],
-    ],
-  );
+  return fetchRows<SessionRow>(config, 'sessions', {
+    select: '*',
+    start_time: `lte.${toIso}`,
+    or: `(end_time.is.null,end_time.gte.${fromIso})`,
+    order: 'start_time.desc',
+    limit: String(limit),
+  });
 }
 
 export function fetchEventsRange(
@@ -278,4 +310,140 @@ export function fetchMetricsSummaryRange(
       ['ts', `lte.${toIso}`],
     ],
   );
+}
+
+export interface FleetRow {
+  id: string;
+  name: string;
+  description?: string | null;
+  created_at?: string | null;
+}
+
+export interface DeviceRow {
+  id: string;
+  code: string;
+  fleet_id?: string | null;
+  vehicle_id?: string | null;
+  alias?: string | null;
+  status?: string | null;
+  registered_at?: string | null;
+}
+
+export function fetchFleets(config: SupabaseConfig): Promise<FleetRow[]> {
+  return fetchRows<FleetRow>(config, 'fleets', {
+    select: '*',
+    order: 'name.asc',
+    limit: '200',
+  });
+}
+
+export function fetchDevices(config: SupabaseConfig): Promise<DeviceRow[]> {
+  return fetchRows<DeviceRow>(config, 'devices', {
+    select: '*',
+    order: 'code.asc',
+    limit: '500',
+  });
+}
+
+export function fetchDevicesByFleet(config: SupabaseConfig, fleetId: string): Promise<DeviceRow[]> {
+  return fetchRows<DeviceRow>(config, 'devices', {
+    select: '*',
+    fleet_id: `eq.${fleetId}`,
+    order: 'code.asc',
+    limit: '500',
+  });
+}
+
+async function writeRows<T>(
+  config: SupabaseConfig,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  table: string,
+  params: Record<string, string>,
+  body?: unknown,
+): Promise<T[]> {
+  if (!config.enabled) {
+    throw new Error('Supabase no esta configurado.');
+  }
+
+  const response = await fetch(buildUrl(config, table, params), {
+    method,
+    headers: {
+      apikey: config.anonKey,
+      Authorization: `Bearer ${config.anonKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'Accept-Profile': config.schema,
+      'Content-Profile': config.schema,
+      Prefer: 'return=representation',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(
+      `Supabase ${table}: ${response.status} ${response.statusText}${detail ? ` - ${detail}` : ''}`,
+    );
+  }
+
+  const data: unknown = await response.json().catch(() => []);
+  return Array.isArray(data) ? (data as T[]) : [];
+}
+
+/**
+ * Busca un dispositivo por su codigo unico. Devuelve null si no existe.
+ * Es la validacion del "registro por codigo": el operador teclea el codigo y
+ * se compara contra la tabla `devices`.
+ */
+export function findDeviceByCode(config: SupabaseConfig, code: string): Promise<DeviceRow | null> {
+  const trimmed = code.trim();
+  if (trimmed === '') return Promise.resolve(null);
+
+  return fetchRows<DeviceRow>(config, 'devices', {
+    select: '*',
+    code: `eq.${trimmed}`,
+    limit: '1',
+  }).then((rows) => rows[0] ?? null);
+}
+
+/**
+ * Asocia un dispositivo existente a una flota y lo marca como activo.
+ */
+export async function assignDeviceToFleet(
+  config: SupabaseConfig,
+  deviceId: string,
+  fleetId: string,
+): Promise<DeviceRow | null> {
+  const rows = await writeRows<DeviceRow>(
+    config,
+    'PATCH',
+    'devices',
+    { id: `eq.${deviceId}` },
+    { fleet_id: fleetId, status: 'activo' },
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Crea una nueva flota.
+ */
+export async function createFleet(
+  config: SupabaseConfig,
+  input: { name: string; description?: string | null },
+): Promise<FleetRow | null> {
+  const rows = await writeRows<FleetRow>(
+    config,
+    'POST',
+    'fleets',
+    { select: '*' },
+    { name: input.name.trim(), description: input.description?.trim() || null },
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Elimina una flota. Los dispositivos quedan sin flota (fleet_id = null).
+ */
+export async function deleteFleet(config: SupabaseConfig, fleetId: string): Promise<void> {
+  await writeRows(config, 'DELETE', 'fleets', { id: `eq.${fleetId}` });
 }

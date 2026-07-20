@@ -113,6 +113,87 @@ function toStringArray(value: unknown): string[] {
     .filter((entry): entry is string => entry !== null);
 }
 
+const TELEMETRY_LABEL_TRANSLATIONS: Record<string, string> = {
+  normal: 'NORMAL',
+  low: 'BAJO',
+  medium: 'MEDIO',
+  high: 'ALTO',
+  critical: 'CRITICO',
+  connected: 'Conectado',
+  disconnected: 'Desconectado',
+  active: 'Activo',
+  inactive: 'Inactivo',
+  enabled: 'Activo',
+  disabled: 'Desactivado',
+  online: 'En linea',
+  offline: 'Fuera de linea',
+  resolved: 'Resuelta',
+  unresolved: 'Sin resolver',
+  automatic: 'Automatica',
+  manual: 'Manual',
+  drowsy: 'Somnolencia',
+  drowsiness: 'Somnolencia',
+  microsleep: 'Microsueno',
+  fatigue: 'Fatiga',
+  fatigue_high: 'Fatiga alta',
+  fatigue_medium: 'Fatiga media',
+  fatigue_low: 'Fatiga baja',
+  yawning: 'Bostezo',
+  yawn: 'Bostezo',
+  blink: 'Parpadeo',
+  blink_rate_high: 'Frecuencia alta de parpadeo',
+  eyes_closed: 'Ojos cerrados',
+  eye_closure: 'Cierre de ojos',
+  head_drop: 'Cabeceo',
+  distracted: 'Distraccion',
+  distraction: 'Distraccion',
+  camera_blocked: 'Camara bloqueada',
+  poor_lighting: 'Iluminacion deficiente',
+  no_face_detected: 'Sin rostro detectado',
+  emergency: 'Emergencia',
+  warning: 'Alerta',
+  alert: 'Alerta',
+  calibrating: 'Calibrando',
+  ready: 'Listo',
+  running: 'En ejecucion',
+  idle: 'En espera',
+};
+
+function normalizeTranslationKey(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
+function prettifyTelemetryLabel(value: string): string {
+  const normalized = value.trim().replace(/[_-]+/g, ' ');
+  if (normalized === '') return value;
+  return normalized
+    .split(/\s+/)
+    .map((word) => {
+      if (word.length <= 2) return word.toLowerCase();
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+export function translateTelemetryLabel(value: string | null | undefined): string | null {
+  if (!value || value.trim() === '') return null;
+
+  const trimmed = value.trim();
+  const direct = TELEMETRY_LABEL_TRANSLATIONS[normalizeTranslationKey(trimmed)];
+  if (direct) return direct;
+
+  if (/^[A-Z0-9_ -]+$/.test(trimmed)) {
+    const translated = TELEMETRY_LABEL_TRANSLATIONS[normalizeTranslationKey(trimmed)];
+    if (translated) return translated;
+  }
+
+  return prettifyTelemetryLabel(trimmed);
+}
+
+function translateTelemetryReasons(reasons: string[]): string[] {
+  return reasons.map((reason) => translateTelemetryLabel(reason) ?? reason);
+}
+
 function parseTelemetryTimestamp(value: unknown, fallback: Date): Date {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return new Date(value > 1_000_000_000_000 ? value : value * 1000);
@@ -216,15 +297,15 @@ export function normalizeSomnoAlertTelemetry(
         toNumber(payload.fatigue_score) ??
         toNumber(payload.fatigueLevel),
       level: scoreLevel,
-      label: toStringValue(score.label),
-      reasons: toStringArray(score.reasons),
+      label: translateTelemetryLabel(toStringValue(score.label)),
+      reasons: translateTelemetryReasons(toStringArray(score.reasons)),
       maxFatigue: toNumber(score.max_fatigue),
       alertCount: toNumber(score.alert_count),
     },
     alerts: {
       active: toBoolean(alerts.active) ?? false,
       level: toNumber(alerts.level),
-      reasons: toStringArray(alerts.reasons),
+      reasons: translateTelemetryReasons(toStringArray(alerts.reasons)),
       activeDurationS: toNumber(alertMemory.active_duration_s),
       peaks5m: toNumber(peaks['5m']),
       peaks15m: toNumber(peaks['15m']),
@@ -235,16 +316,18 @@ export function normalizeSomnoAlertTelemetry(
     },
     emergency: {
       active: emergencyActive,
-      type: toStringValue(emergency.type) ?? toStringValue(emergency.emergencytype),
-      reasons: toStringArray(emergency.reasons),
+      type:
+        translateTelemetryLabel(toStringValue(emergency.type)) ??
+        translateTelemetryLabel(toStringValue(emergency.emergencytype)),
+      reasons: translateTelemetryReasons(toStringArray(emergency.reasons)),
       fixedBuzzer: toBoolean(emergency.fixedbuzzer),
     },
     system: {
-      status: toStringValue(sys.status),
+      status: translateTelemetryLabel(toStringValue(sys.status)),
       fps: toNumber(sys.fps),
       calibrated: toBoolean(sys.calibrated),
       mqttConnected: toBoolean(mqttState.connected),
-      mqttTransport: toStringValue(mqttState.transport),
+      mqttTransport: translateTelemetryLabel(toStringValue(mqttState.transport)) ?? toStringValue(mqttState.transport),
       mqttPublishedCount: toNumber(mqttState.published_count),
       mqttDeliveredCount: toNumber(mqttState.delivered_count),
       mqttDroppedCount: toNumber(mqttState.dropped_count),

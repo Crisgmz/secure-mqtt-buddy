@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -7,19 +7,24 @@ import {
   Database,
   FileDown,
   History,
+  LogOut,
   Radio,
   Settings2,
   ShieldAlert,
+  Truck,
   Users,
   Wifi,
-  WifiOff,
 } from 'lucide-react';
 import { ConnectionForm } from '@/components/ConnectionForm';
+import { FleetManager } from '@/components/FleetManager';
 import { TopicManager } from '@/components/TopicManager';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { toast } from '@/components/ui/sonner';
 import {
   Sidebar,
   SidebarContent,
@@ -34,7 +39,6 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarSeparator,
-  SidebarTrigger,
 } from '@/components/ui/sidebar';
 import {
   Table,
@@ -58,14 +62,21 @@ import {
   saveAdminPreferences,
 } from '@/lib/adminStorage';
 import {
+  assignDeviceToFleet,
+  createFleet,
+  deleteFleet,
   fetchActiveSessions,
+  fetchDevices,
   fetchEmergenciesRange,
   fetchEmergenciesSince,
   fetchEventsRange,
   fetchEventsSince,
+  fetchFleets,
+  findDeviceByCode,
   fetchMetricsSummaryRange,
   fetchMetricsSummarySince,
   fetchRecentTelemetry,
+  fetchTelemetryRange,
   fetchSessionsRange,
   fetchSessionsSince,
   getSupabaseConfigFromEnv,
@@ -74,6 +85,8 @@ import {
   type MetricSummaryRow,
   type SessionRow,
 } from '@/lib/supabaseRest';
+import { isAdminUnlocked, setAdminUnlocked, verifyAdminPassword } from '@/lib/adminAuth';
+import { playSomnolenceAlert } from '@/lib/alertAudio';
 import { exportReportToExcel, exportReportToPdf } from '@/lib/reportExport';
 import {
   formatNullableNumber,
@@ -83,12 +96,14 @@ import {
   isVehicleOnline,
   normalizeSomnoAlertTelemetry,
   normalizeSupabaseTelemetry,
+  translateTelemetryLabel,
   type SomnoAlertTelemetry,
 } from '@/lib/somnoalert';
 
 interface AlertFeedItem {
   id: string;
   timestamp: Date;
+  sessionId?: string | null;
   vehicleId: string;
   driverId: string;
   source: 'mqtt' | 'events' | 'emergency_alerts';
@@ -131,12 +146,20 @@ interface HourlyBucket {
   total: number;
 }
 
-type SectionKey = 'monitor' | 'alertas' | 'sesiones' | 'conductores' | 'historico' | 'configuracion';
+interface SomnolenceNotification {
+  sessionId: string;
+  driverId: string;
+  vehicleId: string;
+  severity: 'ALTO' | 'CRITICO';
+  title: string;
+  description: string;
+}
 
-const DEMO_MQTT_USERNAME = 'Cristian';
-const DEMO_MQTT_PASSWORD = 'Noviembre0824@';
+type SectionKey = 'monitor' | 'alertas' | 'sesiones' | 'conductores' | 'flotas' | 'historico' | 'configuracion';
+
 const MQTT_ALERT_HISTORY_KEY = 'somnoalert-mqtt-alert-history-v1';
 const MQTT_ALERT_HISTORY_LIMIT = 200;
+const SOMNOLENCE_NOTIFICATION_COOLDOWN_MS = 5 * 60 * 1000;
 
 function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) return fallback;
@@ -156,12 +179,12 @@ function createDefaultMqttConfig(): MqttConfig {
   return {
     host: import.meta.env.VITE_EMQX_HOST?.trim() ?? '',
     port: parseNumberEnv(import.meta.env.VITE_EMQX_PORT, 8084),
-    username: import.meta.env.VITE_EMQX_USERNAME?.trim() || DEMO_MQTT_USERNAME,
-    password: import.meta.env.VITE_EMQX_PASSWORD?.trim() || DEMO_MQTT_PASSWORD,
+    username: import.meta.env.VITE_EMQX_USERNAME?.trim() || '',
+    password: import.meta.env.VITE_EMQX_PASSWORD?.trim() || '',
     clientId:
       import.meta.env.VITE_MQTT_CLIENT_ID?.trim() || 'somnoalert-admin-web-01',
     topic:
-      import.meta.env.VITE_MQTT_SUBSCRIBE_TOPIC?.trim() || 'fleet/+/telemetry',
+      import.meta.env.VITE_MQTT_SUBSCRIBE_TOPIC?.trim() || 'test/connection',
     transport: 'websockets',
     tls: parseBooleanEnv(import.meta.env.VITE_EMQX_TLS, true),
     wsPath: import.meta.env.VITE_MQTT_WS_PATH?.trim() || '/mqtt',
@@ -241,6 +264,7 @@ function loadStoredAlertHistory(): AlertFeedItem[] {
         return {
           id: String(record.id ?? ''),
           timestamp,
+          sessionId: toStringValue(record.sessionId),
           vehicleId: String(record.vehicleId ?? 'sin-vehiculo'),
           driverId: String(record.driverId ?? 'sin-conductor'),
           source: (record.source as AlertFeedItem['source']) ?? 'mqtt',
@@ -353,6 +377,202 @@ function formatAlertSource(source: AlertFeedItem['source']): string {
   return 'Emergencias';
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parsePayloadRecord(value: unknown): Record<string, unknown> | null {
+  if (isRecord(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return isRecord(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function toStringValue(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function toNumberValue(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function getFirstPayloadText(payloads: unknown[], keys: string[]): string | null {
+  for (const payload of payloads) {
+    const record = parsePayloadRecord(payload);
+    if (!record) continue;
+
+    for (const key of keys) {
+      const value = toStringValue(record[key]);
+      if (value !== null) return value;
+    }
+  }
+
+  return null;
+}
+
+function getFirstPayloadNumber(payloads: unknown[], keys: string[]): number | null {
+  for (const payload of payloads) {
+    const record = parsePayloadRecord(payload);
+    if (!record) continue;
+
+    for (const key of keys) {
+      const value = toNumberValue(record[key]);
+      if (value !== null) return value;
+    }
+  }
+
+  return null;
+}
+
+function maxOrNull(values: Array<number | null | undefined>): number | null {
+  const filtered = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  if (filtered.length === 0) return null;
+  return filtered.reduce((max, value) => Math.max(max, value), filtered[0]);
+}
+
+function minDate(values: Array<Date | null | undefined>): Date | null {
+  const filtered = values.filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()));
+  if (filtered.length === 0) return null;
+  return filtered.reduce((min, value) => (value.getTime() < min.getTime() ? value : min), filtered[0]);
+}
+
+function maxDate(values: Array<Date | null | undefined>): Date | null {
+  const filtered = values.filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()));
+  if (filtered.length === 0) return null;
+  return filtered.reduce((max, value) => (value.getTime() > max.getTime() ? value : max), filtered[0]);
+}
+
+function normalizeSessionId(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+function groupRowsBySessionId<T extends { session_id?: string | null }>(rows: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+
+  rows.forEach((row) => {
+    const sessionId = normalizeSessionId(row.session_id);
+    if (!sessionId) return;
+
+    const bucket = map.get(sessionId);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      map.set(sessionId, [row]);
+    }
+  });
+
+  return map;
+}
+
+function groupTelemetryBySessionId(rows: SomnoAlertTelemetry[]): Map<string, SomnoAlertTelemetry[]> {
+  const map = new Map<string, SomnoAlertTelemetry[]>();
+
+  rows.forEach((row) => {
+    const sessionId = normalizeSessionId(row.sessionId);
+    if (!sessionId) return;
+
+    const bucket = map.get(sessionId);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      map.set(sessionId, [row]);
+    }
+  });
+
+  return map;
+}
+
+function getEventSeverity(row: EventRow): string {
+  const value = row.severity_level ?? row.severity;
+  if (value === null || value === undefined || value === '') return 'N/D';
+  const translated = translateTelemetryLabel(String(value));
+  return translated ?? String(value);
+}
+
+function getEventParameterValue(row: EventRow): string | null {
+  const value = row.param_value ?? row.parameter_value;
+  return value === null || value === undefined || value === '' ? null : String(value);
+}
+
+function translateEventKind(value: string | null | undefined, fallback: string): string {
+  return translateTelemetryLabel(value) ?? fallback;
+}
+
+function buildSomnolenceNotifications(
+  sessions: SessionViewModel[],
+  sustainedFatigue: Array<{ sessionId: string; avgScore: number | null; maxScore: number; avgPerclos: number | null }>,
+): SomnolenceNotification[] {
+  const sustainedBySession = new Map<string, { avgScore: number | null; maxScore: number; avgPerclos: number | null }>();
+  sustainedFatigue.forEach((item) => {
+    sustainedBySession.set(item.sessionId, item);
+  });
+
+  return sessions.flatMap((session) => {
+    const durationMinutes = session.durationMinutes ?? 0;
+    const sustained = sustainedBySession.get(session.sessionId);
+    const avgScore = sustained?.avgScore ?? session.avgFatigue ?? 0;
+    const maxScore = Math.max(sustained?.maxScore ?? 0, session.maxFatigue ?? 0);
+    const avgPerclos = sustained?.avgPerclos ?? session.avgPerclos ?? 0;
+
+    if (durationMinutes < 10) return [];
+
+    if (
+      session.emergencyCount > 0 ||
+      maxScore >= 80 ||
+      avgScore >= 70 ||
+      (durationMinutes >= 20 && avgPerclos >= 0.45)
+    ) {
+      return [
+        {
+          sessionId: session.sessionId,
+          driverId: session.driverId,
+          vehicleId: session.vehicleId,
+          severity: 'CRITICO',
+          title: `Somnolencia critica detectada en ${session.vehicleId}`,
+          description:
+            `Conductor ${session.driverId} con ${formatMinutes(durationMinutes)} continuos, ` +
+            `puntaje maximo ${formatNullableNumber(maxScore)} y PERCLOS promedio ${formatNullableNumber(avgPerclos, 2)}.`,
+        },
+      ];
+    }
+
+    if (
+      maxScore >= 60 ||
+      avgScore >= 55 ||
+      (durationMinutes >= 15 && avgPerclos >= 0.32) ||
+      (durationMinutes >= 15 && session.alertCount >= 3)
+    ) {
+      return [
+        {
+          sessionId: session.sessionId,
+          driverId: session.driverId,
+          vehicleId: session.vehicleId,
+          severity: 'ALTO',
+          title: `Somnolencia alta detectada en ${session.vehicleId}`,
+          description:
+            `Conductor ${session.driverId} con ${formatMinutes(durationMinutes)} continuos, ` +
+            `fatiga promedio ${formatNullableNumber(avgScore, 1)} y ${session.alertCount} alertas acumuladas.`,
+        },
+      ];
+    }
+
+    return [];
+  });
+}
+
 function getBadgeVariantForRisk(risk: string): 'success' | 'warning' | 'destructive' | 'secondary' {
   if (risk === 'CRITICO' || risk === 'ALTO') return 'destructive';
   if (risk === 'MEDIO' || risk === 'BAJO') return 'warning';
@@ -388,15 +608,6 @@ function getSessionMetricsBySession(metrics: MetricSummaryRow[]): Map<string, Me
   return map;
 }
 
-function countEmergenciesBySession(rows: EmergencyAlertRow[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  rows.forEach((row) => {
-    const key = row.session_id ?? 'sin-session';
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  });
-  return counts;
-}
-
 function countEventsByHour(events: EventRow[], emergencies: EmergencyAlertRow[]): HourlyBucket[] {
   const counts = new Map<string, number>();
 
@@ -417,37 +628,114 @@ function buildSessionViewModels(
   sessions: SessionRow[],
   metrics: MetricSummaryRow[],
   emergencies: EmergencyAlertRow[],
+  events: EventRow[] = [],
+  telemetryRows: SomnoAlertTelemetry[] = [],
 ): SessionViewModel[] {
-  const metricsBySession = getSessionMetricsBySession(metrics);
-  const emergencyCountBySession = countEmergenciesBySession(emergencies);
-
-  return sessions.map((session) => {
-    const sessionId = session.session_id ?? 'sin-session';
-    const startTime = parseDate(session.start_time);
-    const endTime = parseDate(session.end_time);
-    const lastUpdate = parseDate(session.updated_at);
-    const metricsRows = metricsBySession.get(sessionId) ?? [];
-    const endReference = endTime ?? lastUpdate ?? new Date();
-    const durationMinutes =
-      startTime !== null ? Math.max(0, (endReference.getTime() - startTime.getTime()) / 60_000) : null;
-
-    return {
-      sessionId,
-      vehicleId: session.vehicle_id ?? 'sin-vehiculo',
-      driverId: session.driver_id ?? 'sin-conductor',
-      startTime,
-      endTime,
-      durationMinutes,
-      maxFatigue:
-        typeof session.max_fatigue === 'number'
-          ? session.max_fatigue
-          : metricsRows.reduce((max, row) => Math.max(max, row.fatigue_score ?? 0), 0) || null,
-      alertCount: typeof session.alert_count === 'number' ? session.alert_count : 0,
-      avgPerclos: average(metricsRows.map((row) => row.perclos)),
-      avgFatigue: average(metricsRows.map((row) => row.fatigue_score)),
-      emergencyCount: emergencyCountBySession.get(sessionId) ?? 0,
-    };
+  const sessionsById = new Map<string, SessionRow>();
+  sessions.forEach((session) => {
+    const sessionId = normalizeSessionId(session.session_id);
+    if (sessionId) sessionsById.set(sessionId, session);
   });
+
+  const metricsBySession = getSessionMetricsBySession(metrics);
+  const emergenciesBySession = groupRowsBySessionId(emergencies);
+  const eventsBySession = groupRowsBySessionId(events);
+  const telemetryBySession = groupTelemetryBySessionId(telemetryRows);
+  const sessionIds = new Set<string>();
+
+  sessionsById.forEach((_, sessionId) => sessionIds.add(sessionId));
+  metricsBySession.forEach((_, sessionId) => sessionIds.add(sessionId));
+  emergenciesBySession.forEach((_, sessionId) => sessionIds.add(sessionId));
+  eventsBySession.forEach((_, sessionId) => sessionIds.add(sessionId));
+  telemetryBySession.forEach((_, sessionId) => sessionIds.add(sessionId));
+
+  return Array.from(sessionIds)
+    .map((sessionId) => {
+      const session = sessionsById.get(sessionId);
+      const metricsRows = metricsBySession.get(sessionId) ?? [];
+      const emergencyRows = emergenciesBySession.get(sessionId) ?? [];
+      const eventRows = eventsBySession.get(sessionId) ?? [];
+      const telemetryForSession = [...(telemetryBySession.get(sessionId) ?? [])].sort(
+        (left, right) => left.timestamp.getTime() - right.timestamp.getTime(),
+      );
+
+      const telemetryFirst = telemetryForSession[0] ?? null;
+      const telemetryLast = telemetryForSession[telemetryForSession.length - 1] ?? null;
+      const payloads = [
+        ...metricsRows.map((row) => row.payload),
+        ...eventRows.map((row) => row.payload),
+        ...emergencyRows.map((row) => row.payload),
+      ];
+      const observedTimestamps = [
+        ...metricsRows.map((row) => parseDate(row.ts ?? row.created_at ?? null)),
+        ...eventRows.map((row) => parseDate(row.ts ?? row.created_at ?? null)),
+        ...emergencyRows.map((row) => parseDate(row.ts ?? row.created_at ?? null)),
+        ...telemetryForSession.map((row) => row.timestamp),
+      ];
+      const explicitStartTime = parseDate(session?.start_time);
+      const explicitEndTime = parseDate(session?.end_time);
+      const lastUpdate = parseDate(session?.updated_at);
+      const observedStartTime = minDate(observedTimestamps);
+      const observedEndTime = maxDate(observedTimestamps);
+      const startTime = explicitStartTime ?? telemetryFirst?.timestamp ?? observedStartTime;
+      const endTime =
+        explicitEndTime ??
+        (session && session.end_time === null ? null : telemetryLast?.timestamp ?? observedEndTime);
+      const durationReference = explicitEndTime ?? telemetryLast?.timestamp ?? observedEndTime ?? lastUpdate;
+      const durationMinutes =
+        startTime !== null && durationReference !== null
+          ? Math.max(0, (durationReference.getTime() - startTime.getTime()) / 60_000)
+          : null;
+      const derivedMaxFatigue = maxOrNull([
+        ...metricsRows.map((row) => row.fatigue_score),
+        ...eventRows.map((row) => row.fatigue_score ?? getFirstPayloadNumber([row.payload], ['fatigue_score', 'fatigueLevel'])),
+        ...emergencyRows.map((row) => row.fatigue_score ?? getFirstPayloadNumber([row.payload], ['fatigue_score', 'fatigueLevel'])),
+        ...telemetryForSession.map((row) => row.score.maxFatigue ?? row.score.fatigueScore),
+      ]);
+      const telemetryAlertCount = maxOrNull(telemetryForSession.map((row) => row.score.alertCount)) ?? 0;
+      const emergencyCount = Math.max(
+        emergencyRows.length,
+        telemetryForSession.filter((row) => row.emergency.active).length,
+      );
+
+      return {
+        sessionId,
+        vehicleId:
+          session?.vehicle_id ??
+          telemetryLast?.vehicleId ??
+          getFirstPayloadText(payloads, ['vehicle_id', 'vehicleId', 'v']) ??
+          'sin-vehiculo',
+        driverId:
+          session?.driver_id ??
+          telemetryLast?.driverId ??
+          getFirstPayloadText(payloads, ['driver_id', 'driverId', 'd']) ??
+          'sin-conductor',
+        startTime,
+        endTime,
+        durationMinutes,
+        maxFatigue:
+          typeof session?.max_fatigue === 'number' ? session.max_fatigue : derivedMaxFatigue,
+        alertCount: Math.max(session?.alert_count ?? 0, eventRows.length, telemetryAlertCount),
+        avgPerclos:
+          metricsRows.length > 0
+            ? average(metricsRows.map((row) => row.perclos))
+            : average(telemetryForSession.map((row) => row.metrics.perclos)),
+        avgFatigue:
+          metricsRows.length > 0
+            ? average(metricsRows.map((row) => row.fatigue_score))
+            : average([
+                ...telemetryForSession.map((row) => row.score.fatigueScore),
+                ...eventRows.map((row) => row.fatigue_score),
+                ...emergencyRows.map((row) => row.fatigue_score),
+              ]),
+        emergencyCount,
+      };
+    })
+    .sort((left, right) => {
+      const leftTime = left.endTime ?? left.startTime ?? new Date(0);
+      const rightTime = right.endTime ?? right.startTime ?? new Date(0);
+      return rightTime.getTime() - leftTime.getTime();
+    });
 }
 
 function buildDriverProfiles(
@@ -456,6 +744,11 @@ function buildDriverProfiles(
   emergencies: EmergencyAlertRow[],
 ): DriverRiskProfile[] {
   const profiles = new Map<string, DriverRiskProfile>();
+  const sessionsById = new Map<string, SessionViewModel>();
+
+  sessions.forEach((session) => {
+    sessionsById.set(session.sessionId, session);
+  });
 
   sessions.forEach((session) => {
     const key = session.driverId;
@@ -483,7 +776,10 @@ function buildDriverProfiles(
   });
 
   events.forEach((event) => {
-    const key = event.driver_id ?? 'sin-conductor';
+    const linkedSession = normalizeSessionId(event.session_id)
+      ? sessionsById.get(normalizeSessionId(event.session_id)!)
+      : undefined;
+    const key = linkedSession?.driverId ?? 'sin-conductor';
     const current = profiles.get(key) ?? {
       driverId: key,
       sessions: 0,
@@ -498,16 +794,19 @@ function buildDriverProfiles(
     };
 
     current.totalAlerts += 1;
-    current.topEvents.push(event.event_type ?? 'evento');
-    if (event.vehicle_id) {
-      current.vehicles = Array.from(new Set([...current.vehicles, event.vehicle_id]));
+    current.topEvents.push(translateEventKind(event.event_type, 'Evento'));
+    if (linkedSession?.vehicleId) {
+      current.vehicles = Array.from(new Set([...current.vehicles, linkedSession.vehicleId]));
     }
 
     profiles.set(key, current);
   });
 
   emergencies.forEach((emergency) => {
-    const key = emergency.driver_id ?? 'sin-conductor';
+    const linkedSession = normalizeSessionId(emergency.session_id)
+      ? sessionsById.get(normalizeSessionId(emergency.session_id)!)
+      : undefined;
+    const key = linkedSession?.driverId ?? 'sin-conductor';
     const current = profiles.get(key) ?? {
       driverId: key,
       sessions: 0,
@@ -522,8 +821,8 @@ function buildDriverProfiles(
     };
 
     current.emergencyCount += 1;
-    if (emergency.vehicle_id) {
-      current.vehicles = Array.from(new Set([...current.vehicles, emergency.vehicle_id]));
+    if (linkedSession?.vehicleId) {
+      current.vehicles = Array.from(new Set([...current.vehicles, linkedSession.vehicleId]));
     }
 
     profiles.set(key, current);
@@ -567,8 +866,10 @@ const Index = () => {
     password: loadAdminPreferences(defaultMqttConfig).mqtt.password ?? defaultMqttConfig.password,
   }));
   const [activeSection, setActiveSection] = useState<SectionKey>('monitor');
+  const [isAdmin, setIsAdmin] = useState(() => isAdminUnlocked());
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [mqttAlertHistory, setMqttAlertHistory] = useState<AlertFeedItem[]>(() => loadStoredAlertHistory());
+  const somnolenceNotificationStateRef = useRef<Map<string, { severity: 'ALTO' | 'CRITICO'; timestamp: number }>>(new Map());
 
   const [histDateFrom, setHistDateFrom] = useState<string>(() => {
     const d = new Date();
@@ -588,9 +889,10 @@ const Index = () => {
     disconnect,
     subscribe,
     unsubscribe,
-    clearMessages,
     subscribedTopics,
   } = useMqtt();
+
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     clearLegacyDemoState();
@@ -646,6 +948,20 @@ const Index = () => {
     refetchInterval: 60_000,
   });
 
+  const fleetsQuery = useQuery({
+    queryKey: ['supabase', 'fleets'],
+    enabled: supabaseConfig.enabled,
+    queryFn: () => fetchFleets(supabaseConfig),
+    refetchInterval: 60_000,
+  });
+
+  const devicesQuery = useQuery({
+    queryKey: ['supabase', 'devices'],
+    enabled: supabaseConfig.enabled,
+    queryFn: () => fetchDevices(supabaseConfig),
+    refetchInterval: 60_000,
+  });
+
   const histSessionsQuery = useQuery({
     queryKey: ['supabase', 'hist-sessions', histDateFrom, histDateTo],
     enabled: supabaseConfig.enabled && activeSection === 'historico',
@@ -668,6 +984,12 @@ const Index = () => {
     queryKey: ['supabase', 'hist-metrics', histDateFrom, histDateTo],
     enabled: supabaseConfig.enabled && activeSection === 'historico',
     queryFn: () => fetchMetricsSummaryRange(supabaseConfig, histFromIso, histToIso, 5000),
+  });
+
+  const histTelemetryQuery = useQuery({
+    queryKey: ['supabase', 'hist-telemetry', histDateFrom, histDateTo],
+    enabled: supabaseConfig.enabled && activeSection === 'historico',
+    queryFn: () => fetchTelemetryRange(supabaseConfig, histFromIso, histToIso, 5000),
   });
 
   const mqttTelemetry = useMemo(
@@ -695,6 +1017,7 @@ const Index = () => {
       entries.push({
         id: `mqtt-alert-${telemetry.vehicleId}-${telemetry.timestamp.getTime()}`,
         timestamp: telemetry.timestamp,
+        sessionId: telemetry.sessionId,
         vehicleId: telemetry.vehicleId,
         driverId: telemetry.driverId,
         source: 'mqtt',
@@ -716,6 +1039,7 @@ const Index = () => {
       entries.push({
         id: `mqtt-emergency-${telemetry.vehicleId}-${telemetry.timestamp.getTime()}`,
         timestamp: telemetry.timestamp,
+        sessionId: telemetry.sessionId,
         vehicleId: telemetry.vehicleId,
         driverId: telemetry.driverId,
         source: 'mqtt',
@@ -770,6 +1094,23 @@ const Index = () => {
     [telemetryQuery.data],
   );
 
+  const historicalTelemetryByRange = useMemo(
+    () =>
+      (histTelemetryQuery.data ?? [])
+        .map((row) =>
+          normalizeSupabaseTelemetry({
+            payload: row.payload,
+            topic: row.topic,
+            ts: row.ts ?? row.created_at ?? null,
+            vehicleId: row.vehicle_id,
+            driverId: row.driver_id,
+            sessionId: row.session_id,
+          }),
+        )
+        .filter((item): item is SomnoAlertTelemetry => item !== null),
+    [histTelemetryQuery.data],
+  );
+
   const combinedTelemetryHistory = useMemo(
     () =>
       [...historicalTelemetry, ...mqttTelemetry].sort(
@@ -795,6 +1136,15 @@ const Index = () => {
 
   const now = useMemo(() => new Date(clockMs), [clockMs]);
   const onlineVehicles = fleetTelemetry.filter((vehicle) => isVehicleOnline(vehicle.timestamp, now));
+  const onlineVehicleIds = new Set(onlineVehicles.map((vehicle) => vehicle.vehicleId));
+  const detectedVehicleIds = new Set(fleetTelemetry.map((vehicle) => vehicle.vehicleId));
+  const fleetCount = fleetsQuery.data?.length ?? 0;
+  const registeredDeviceCount = devicesQuery.data?.length ?? 0;
+  const devicesOnlineCount = (devicesQuery.data ?? []).filter(
+    (device) => device.vehicle_id !== null && device.vehicle_id !== undefined && onlineVehicleIds.has(device.vehicle_id),
+  ).length;
+  const activeAlertsCount = fleetTelemetry.filter((vehicle) => vehicle.alerts.active).length;
+  const activeEmergenciesCount = fleetTelemetry.filter((vehicle) => vehicle.emergency.active).length;
 
   const fleetScoreChartData = useMemo(
     () =>
@@ -816,43 +1166,6 @@ const Index = () => {
     [fleetTelemetry],
   );
 
-  const alertFeed = useMemo<AlertFeedItem[]>(() => {
-    const eventItems = (eventsQuery.data ?? []).map((event) => ({
-      id: `event-${event.id ?? event.ts ?? 'sin-id'}-${event.vehicle_id ?? 'sin-vehiculo'}-${event.event_type ?? 'evento'}`,
-      timestamp: parseDate(event.ts) ?? new Date(),
-      vehicleId: event.vehicle_id ?? 'sin-vehiculo',
-      driverId: event.driver_id ?? 'sin-conductor',
-      source: 'events' as const,
-      severity: String(event.severity ?? 'N/D'),
-      kind: event.event_type ?? 'Evento',
-      score:
-        typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
-      duration: formatDurationMs(event.duration_ms),
-      detail:
-        event.parameter_value !== undefined && event.parameter_value !== null
-          ? `Valor parametro: ${event.parameter_value}`
-          : 'Evento historico persistido en Supabase.',
-    }));
-
-    const emergencyItems = (emergenciesQuery.data ?? []).map((event) => ({
-      id: `emergency-${event.id ?? event.ts ?? 'sin-id'}-${event.vehicle_id ?? 'sin-vehiculo'}-${event.emergency_type ?? 'emergencia'}`,
-      timestamp: parseDate(event.ts) ?? new Date(),
-      vehicleId: event.vehicle_id ?? 'sin-vehiculo',
-      driverId: event.driver_id ?? 'sin-conductor',
-      source: 'emergency_alerts' as const,
-      severity: 'EMERGENCIA',
-      kind: event.emergency_type ?? 'Emergencia',
-      score:
-        typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
-      duration: 'N/D',
-      detail: 'Registro critico historico almacenado en emergency_alerts.',
-    }));
-
-    return [...mqttAlertHistory, ...eventItems, ...emergencyItems]
-      .sort((left, right) => right.timestamp.getTime() - left.timestamp.getTime())
-      .slice(0, 60);
-  }, [emergenciesQuery.data, eventsQuery.data, mqttAlertHistory]);
-
   const fallbackSessionModels = useMemo(
     () => buildTelemetrySessionViewModels(combinedTelemetryHistory, now),
     [combinedTelemetryHistory, now],
@@ -863,20 +1176,91 @@ const Index = () => {
       sessionsQuery.data ?? [],
       metricsQuery.data ?? [],
       emergenciesQuery.data ?? [],
+      eventsQuery.data ?? [],
+      historicalTelemetry,
     );
     return supabaseSessions.length > 0 ? supabaseSessions : fallbackSessionModels;
-  }, [emergenciesQuery.data, fallbackSessionModels, metricsQuery.data, sessionsQuery.data]);
+  }, [emergenciesQuery.data, eventsQuery.data, fallbackSessionModels, historicalTelemetry, metricsQuery.data, sessionsQuery.data]);
 
   const activeSessionModels = useMemo(() => {
+    const activeSessionIds = new Set(
+      (activeSessionsQuery.data ?? [])
+        .map((session) => normalizeSessionId(session.session_id))
+        .filter((sessionId): sessionId is string => sessionId !== null),
+    );
     const supabaseActiveSessions = buildSessionViewModels(
       activeSessionsQuery.data ?? [],
       metricsQuery.data ?? [],
       emergenciesQuery.data ?? [],
-    );
+      eventsQuery.data ?? [],
+      historicalTelemetry,
+    ).filter((session) => activeSessionIds.has(session.sessionId));
     if (supabaseActiveSessions.length > 0) return supabaseActiveSessions;
 
     return fallbackSessionModels.filter((session) => session.endTime === null);
-  }, [activeSessionsQuery.data, emergenciesQuery.data, fallbackSessionModels, metricsQuery.data]);
+  }, [activeSessionsQuery.data, emergenciesQuery.data, eventsQuery.data, fallbackSessionModels, historicalTelemetry, metricsQuery.data]);
+
+  const alertFeed = useMemo<AlertFeedItem[]>(() => {
+    const sessionsById = new Map<string, SessionViewModel>();
+    sessionModels.forEach((session) => {
+      sessionsById.set(session.sessionId, session);
+    });
+
+    const eventItems = (eventsQuery.data ?? []).map((event) => {
+      const sessionId = normalizeSessionId(event.session_id);
+      const linkedSession = sessionId ? sessionsById.get(sessionId) : undefined;
+      const parameterValue = getEventParameterValue(event);
+
+      return {
+        id: `event-${event.id ?? event.ts ?? 'sin-id'}-${event.session_id ?? 'sin-session'}-${event.event_type ?? 'evento'}`,
+        timestamp: parseDate(event.ts) ?? new Date(),
+        sessionId,
+        vehicleId: linkedSession?.vehicleId ?? 'sin-vehiculo',
+        driverId: linkedSession?.driverId ?? 'sin-conductor',
+        source: 'events' as const,
+        severity: getEventSeverity(event),
+        kind: translateEventKind(event.event_type, 'Evento'),
+        score:
+          typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
+        duration: formatDurationMs(event.duration_ms),
+        detail: parameterValue
+          ? `Valor parametro: ${parameterValue}`
+          : 'Evento historico registrado.',
+      } satisfies AlertFeedItem;
+    });
+
+    const emergencyItems = (emergenciesQuery.data ?? []).map((event) => {
+      const sessionId = normalizeSessionId(event.session_id);
+      const linkedSession = sessionId ? sessionsById.get(sessionId) : undefined;
+      const payloadFatigue = getFirstPayloadNumber([event.payload], ['fatigue_score', 'fatigueLevel']);
+
+      return {
+        id: `emergency-${event.id ?? event.ts ?? 'sin-id'}-${event.session_id ?? 'sin-session'}-${event.emergency_type ?? 'emergencia'}`,
+        timestamp: parseDate(event.ts) ?? new Date(),
+        sessionId,
+        vehicleId: linkedSession?.vehicleId ?? 'sin-vehiculo',
+        driverId: linkedSession?.driverId ?? 'sin-conductor',
+        source: 'emergency_alerts' as const,
+        severity: 'EMERGENCIA',
+        kind: translateEventKind(event.emergency_type, 'Emergencia'),
+        score:
+          typeof event.fatigue_score === 'number'
+            ? `${event.fatigue_score.toFixed(0)} pts`
+            : payloadFatigue !== null
+              ? `${payloadFatigue.toFixed(0)} pts`
+              : 'N/D',
+        duration:
+          typeof event.duration_seconds === 'number' && event.duration_seconds > 0
+            ? `${event.duration_seconds.toFixed(1)} s`
+            : 'N/D',
+        detail: 'Registro critico historico.',
+      } satisfies AlertFeedItem;
+    });
+
+    return [...mqttAlertHistory, ...eventItems, ...emergencyItems]
+      .sort((left, right) => right.timestamp.getTime() - left.timestamp.getTime())
+      .slice(0, 60);
+  }, [emergenciesQuery.data, eventsQuery.data, mqttAlertHistory, sessionModels]);
 
   const driverProfiles = useMemo(
     () => buildDriverProfiles(sessionModels, eventsQuery.data ?? [], emergenciesQuery.data ?? []),
@@ -944,7 +1328,7 @@ const Index = () => {
       return {
         badgeVariant: 'secondary' as const,
         badgeLabel: 'Pendiente',
-        panelLabel: 'Supabase sin configurar',
+        panelLabel: 'Base de datos sin configurar',
         detail: 'Faltan VITE_SUPABASE_URL y/o VITE_SUPABASE_ANON_KEY.',
       };
     }
@@ -953,7 +1337,7 @@ const Index = () => {
       return {
         badgeVariant: 'destructive' as const,
         badgeLabel: 'Con error',
-        panelLabel: 'Supabase con error',
+        panelLabel: 'Base de datos con error',
         detail: supabaseErrorMessage,
       };
     }
@@ -962,27 +1346,34 @@ const Index = () => {
       return {
         badgeVariant: 'warning' as const,
         badgeLabel: 'Sin historico',
-        panelLabel: 'Supabase conectado sin historico',
+        panelLabel: 'Sin historico',
         detail:
-          'La conexion responde, pero `telemetry_raw`, `sessions`, `events`, `emergency_alerts` y `metrics_summary` no devolvieron filas.',
+          'La conexion responde, pero `telemetry_raw`, `sessions`, `events`, `emergency_alerts` y `metrics_summary` no devolvieron filas. Si sabes que hay datos cargados, lo mas probable es RLS sin policy de SELECT para `anon` o que este frontend apunta a otro proyecto de Supabase.',
       };
     }
 
     return {
       badgeVariant: 'success' as const,
       badgeLabel: 'Listo',
-      panelLabel: 'Supabase listo',
+      panelLabel: 'Base de datos lista',
       detail: `Filas leidas: telemetry_raw ${supabaseTableCounts.telemetryRaw}, sessions ${supabaseTableCounts.sessions}, events ${supabaseTableCounts.events}, emergency_alerts ${supabaseTableCounts.emergencyAlerts}, metrics_summary ${supabaseTableCounts.metricsSummary}.`,
     };
   }, [supabaseConfig.enabled, supabaseErrorMessage, supabaseRowsLoaded, supabaseTableCounts]);
 
   const topVehicleAlerts = useMemo(() => {
     const counts = new Map<string, number>();
+    const sessionsById = new Map<string, SessionViewModel>();
+    sessionModels.forEach((session) => {
+      sessionsById.set(session.sessionId, session);
+    });
 
     const sourceItems =
       (eventsQuery.data ?? []).length > 0
         ? (eventsQuery.data ?? []).map((event) => ({
-            vehicleId: event.vehicle_id ?? 'sin-vehiculo',
+            vehicleId:
+              (normalizeSessionId(event.session_id)
+                ? sessionsById.get(normalizeSessionId(event.session_id)!)?.vehicleId
+                : null) ?? 'sin-vehiculo',
           }))
         : mqttAlertHistory;
 
@@ -995,7 +1386,7 @@ const Index = () => {
       .map(([vehicleId, total]) => ({ vehicleId, total }))
       .sort((left, right) => right.total - left.total)
       .slice(0, 5);
-  }, [eventsQuery.data, mqttAlertHistory]);
+  }, [eventsQuery.data, mqttAlertHistory, sessionModels]);
 
   const criticalHours = useMemo(() => {
     if ((eventsQuery.data ?? []).length > 0 || (emergenciesQuery.data ?? []).length > 0) {
@@ -1037,109 +1428,201 @@ const Index = () => {
       .slice(0, 5);
   }, [combinedTelemetryHistory, metricsQuery.data]);
 
+  const somnolenceNotifications = useMemo(
+    () => buildSomnolenceNotifications(activeSessionModels, sustainedFatigueSummary),
+    [activeSessionModels, sustainedFatigueSummary],
+  );
+
+  useEffect(() => {
+    const activeKeys = new Set(somnolenceNotifications.map((item) => item.sessionId));
+    const previous = somnolenceNotificationStateRef.current;
+    const next = new Map<string, { severity: 'ALTO' | 'CRITICO'; timestamp: number }>();
+    const nowMs = Date.now();
+
+    previous.forEach((value, key) => {
+      if (activeKeys.has(key)) {
+        next.set(key, value);
+      }
+    });
+
+    somnolenceNotifications.forEach((notification) => {
+      const existing = previous.get(notification.sessionId);
+      const withinCooldown =
+        existing !== undefined && nowMs - existing.timestamp < SOMNOLENCE_NOTIFICATION_COOLDOWN_MS;
+      const sameSeverity = existing?.severity === notification.severity;
+
+      if (withinCooldown && sameSeverity) {
+        next.set(notification.sessionId, existing);
+        return;
+      }
+
+      if (notification.severity === 'CRITICO') {
+        toast.error(notification.title, {
+          id: `somnolencia-${notification.sessionId}`,
+          description: notification.description,
+          duration: 15000,
+        });
+        void playSomnolenceAlert('critico');
+      } else {
+        toast.warning(notification.title, {
+          id: `somnolencia-${notification.sessionId}`,
+          description: notification.description,
+          duration: 12000,
+        });
+        void playSomnolenceAlert('aviso');
+      }
+
+      next.set(notification.sessionId, { severity: notification.severity, timestamp: nowMs });
+    });
+
+    somnolenceNotificationStateRef.current = next;
+  }, [somnolenceNotifications]);
+
   const histSessionModels = useMemo(
     () =>
       buildSessionViewModels(
         histSessionsQuery.data ?? [],
         histMetricsQuery.data ?? [],
         histEmergenciesQuery.data ?? [],
+        histEventsQuery.data ?? [],
+        historicalTelemetryByRange,
       ),
-    [histSessionsQuery.data, histMetricsQuery.data, histEmergenciesQuery.data],
+    [histSessionsQuery.data, histMetricsQuery.data, histEmergenciesQuery.data, histEventsQuery.data, historicalTelemetryByRange],
   );
 
   const histAlertFeed = useMemo<AlertFeedItem[]>(() => {
-    const eventItems = (histEventsQuery.data ?? []).map((event) => ({
-      id: `hist-event-${String(event.id ?? event.ts ?? 'sin-id')}-${event.event_type ?? 'evento'}`,
-      timestamp: parseDate(event.ts) ?? new Date(),
-      vehicleId: event.session_id ?? 'sin-session',
-      driverId: event.driver_id ?? 'sin-conductor',
-      source: 'events' as const,
-      severity: String(event.severity ?? 'N/D'),
-      kind: event.event_type ?? 'Evento',
-      score: typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
-      duration: formatDurationMs(event.duration_ms),
-      detail:
-        event.parameter_value !== undefined && event.parameter_value !== null
-          ? `Valor: ${event.parameter_value}`
-          : '',
-    }));
+    const sessionsById = new Map<string, SessionViewModel>();
+    histSessionModels.forEach((session) => {
+      sessionsById.set(session.sessionId, session);
+    });
 
-    const emergencyItems = (histEmergenciesQuery.data ?? []).map((event) => ({
-      id: `hist-emergency-${String(event.id ?? event.ts ?? 'sin-id')}-${event.emergency_type ?? 'emergencia'}`,
-      timestamp: parseDate(event.ts) ?? new Date(),
-      vehicleId: event.session_id ?? 'sin-session',
-      driverId: event.driver_id ?? 'sin-conductor',
-      source: 'emergency_alerts' as const,
-      severity: 'EMERGENCIA',
-      kind: event.emergency_type ?? 'Emergencia',
-      score: typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
-      duration: 'N/D',
-      detail: '',
-    }));
+    const eventItems = (histEventsQuery.data ?? []).map((event) => {
+      const sessionId = normalizeSessionId(event.session_id);
+      const linkedSession = sessionId ? sessionsById.get(sessionId) : undefined;
+      const parameterValue = getEventParameterValue(event);
+
+      return {
+        id: `hist-event-${String(event.id ?? event.ts ?? 'sin-id')}-${event.event_type ?? 'evento'}`,
+        timestamp: parseDate(event.ts) ?? new Date(),
+        sessionId,
+        vehicleId: linkedSession?.vehicleId ?? 'sin-vehiculo',
+        driverId: linkedSession?.driverId ?? 'sin-conductor',
+        source: 'events' as const,
+        severity: getEventSeverity(event),
+        kind: translateEventKind(event.event_type, 'Evento'),
+        score: typeof event.fatigue_score === 'number' ? `${event.fatigue_score.toFixed(0)} pts` : 'N/D',
+        duration: formatDurationMs(event.duration_ms),
+        detail: parameterValue ? `Valor: ${parameterValue}` : '',
+      } satisfies AlertFeedItem;
+    });
+
+    const emergencyItems = (histEmergenciesQuery.data ?? []).map((event) => {
+      const sessionId = normalizeSessionId(event.session_id);
+      const linkedSession = sessionId ? sessionsById.get(sessionId) : undefined;
+      const payloadFatigue = getFirstPayloadNumber([event.payload], ['fatigue_score', 'fatigueLevel']);
+
+      return {
+        id: `hist-emergency-${String(event.id ?? event.ts ?? 'sin-id')}-${event.emergency_type ?? 'emergencia'}`,
+        timestamp: parseDate(event.ts) ?? new Date(),
+        sessionId,
+        vehicleId: linkedSession?.vehicleId ?? 'sin-vehiculo',
+        driverId: linkedSession?.driverId ?? 'sin-conductor',
+        source: 'emergency_alerts' as const,
+        severity: 'EMERGENCIA',
+        kind: translateEventKind(event.emergency_type, 'Emergencia'),
+        score:
+          typeof event.fatigue_score === 'number'
+            ? `${event.fatigue_score.toFixed(0)} pts`
+            : payloadFatigue !== null
+              ? `${payloadFatigue.toFixed(0)} pts`
+              : 'N/D',
+        duration:
+          typeof event.duration_seconds === 'number' && event.duration_seconds > 0
+            ? `${event.duration_seconds.toFixed(1)} s`
+            : 'N/D',
+        detail: '',
+      } satisfies AlertFeedItem;
+    });
 
     return [...eventItems, ...emergencyItems].sort(
       (left, right) => right.timestamp.getTime() - left.timestamp.getTime(),
     );
-  }, [histEventsQuery.data, histEmergenciesQuery.data]);
+  }, [histEmergenciesQuery.data, histEventsQuery.data, histSessionModels]);
 
   const histAvgFatigue = useMemo(
     () => average((histMetricsQuery.data ?? []).map((m) => m.fatigue_score)),
     [histMetricsQuery.data],
   );
 
-  const handleExportExcel = useCallback(() => {
-    exportReportToExcel({
-      title: `Reporte de Fatiga - ${histDateFrom} al ${histDateTo}`,
-      generatedAt: new Date().toLocaleString('es-DO'),
-      summaryItems: [
-        { label: 'Sesiones en el periodo', value: String(histSessionModels.length), detail: `Del ${histDateFrom} al ${histDateTo}` },
-        { label: 'Eventos registrados', value: String(histEventsQuery.data?.length ?? 0), detail: 'Alertas en tabla events' },
-        { label: 'Emergencias registradas', value: String(histEmergenciesQuery.data?.length ?? 0), detail: 'Alertas en emergency_alerts' },
-        { label: 'Fatiga promedio', value: formatNullableNumber(histAvgFatigue, 1) ?? 'N/D', detail: 'Calculado desde metrics_summary' },
-      ],
-      highlights: [
-        `${histSessionModels.filter((s) => (s.maxFatigue ?? 0) >= 60).length} sesiones con fatiga alta (>= 60 pts)`,
-        `${histSessionModels.filter((s) => s.emergencyCount > 0).length} sesiones con al menos una emergencia`,
-        `${histEmergenciesQuery.data?.length ?? 0} emergencias en total en el periodo`,
-      ],
-      rows: histSessionModels.slice(0, 500).map((session) => ({
-        vehicleId: session.vehicleId,
-        driverName: session.driverId,
-        drivingTime: formatMinutes(session.durationMinutes),
-        fatigueScore: formatNullableNumber(session.maxFatigue) ?? 'N/D',
-        status: session.endTime ? 'Finalizada' : 'Activa',
-        alerts: String(session.alertCount),
-        lastUpdate: formatDateTime(session.endTime ?? session.startTime),
-      })),
+  const [reportFleetId, setReportFleetId] = useState<string>('all');
+
+  const deviceFleetIndex = useMemo(() => {
+    const fleetNameById = new Map((fleetsQuery.data ?? []).map((fleet) => [fleet.id, fleet.name]));
+    const fleetIdByVehicle = new Map<string, string>();
+    const fleetNameByVehicle = new Map<string, string>();
+    (devicesQuery.data ?? []).forEach((device) => {
+      if (device.vehicle_id && device.fleet_id) {
+        fleetIdByVehicle.set(device.vehicle_id, device.fleet_id);
+        fleetNameByVehicle.set(device.vehicle_id, fleetNameById.get(device.fleet_id) ?? 'Sin flota');
+      }
     });
-  }, [histDateFrom, histDateTo, histSessionModels, histEventsQuery.data, histEmergenciesQuery.data, histAvgFatigue]);
+    return { fleetIdByVehicle, fleetNameByVehicle };
+  }, [devicesQuery.data, fleetsQuery.data]);
+
+  const buildReportPayload = useCallback(
+    (limit: number) => {
+      const fleetName =
+        reportFleetId === 'all'
+          ? 'Todas las flotas'
+          : (fleetsQuery.data ?? []).find((fleet) => fleet.id === reportFleetId)?.name ?? 'Flota';
+      const sessions =
+        reportFleetId === 'all'
+          ? histSessionModels
+          : histSessionModels.filter(
+              (session) => deviceFleetIndex.fleetIdByVehicle.get(session.vehicleId) === reportFleetId,
+            );
+      const avgFatigue = average(sessions.map((session) => session.avgFatigue ?? session.maxFatigue));
+
+      return {
+        title: `Reporte de Fatiga - ${fleetName} - ${histDateFrom} al ${histDateTo}`,
+        generatedAt: new Date().toLocaleString('es-DO'),
+        summaryItems: [
+          { label: 'Flota', value: fleetName, detail: `Del ${histDateFrom} al ${histDateTo}` },
+          { label: 'Sesiones en el periodo', value: String(sessions.length), detail: `Del ${histDateFrom} al ${histDateTo}` },
+          {
+            label: 'Emergencias',
+            value: String(sessions.filter((session) => session.emergencyCount > 0).length),
+            detail: 'Sesiones con al menos una emergencia',
+          },
+          { label: 'Fatiga promedio', value: formatNullableNumber(avgFatigue, 1) ?? 'N/D', detail: 'Promedio general de fatiga' },
+        ],
+        highlights: [
+          `${sessions.filter((session) => (session.maxFatigue ?? 0) >= 60).length} sesiones con fatiga alta (>= 60 pts)`,
+          `${sessions.filter((session) => session.emergencyCount > 0).length} sesiones con al menos una emergencia`,
+          `${sessions.reduce((total, session) => total + session.alertCount, 0)} alertas acumuladas en el periodo`,
+        ],
+        rows: sessions.slice(0, limit).map((session) => ({
+          vehicleId: session.vehicleId,
+          fleet: deviceFleetIndex.fleetNameByVehicle.get(session.vehicleId) ?? 'Sin flota',
+          driverName: session.driverId,
+          drivingTime: formatMinutes(session.durationMinutes),
+          fatigueScore: formatNullableNumber(session.maxFatigue) ?? 'N/D',
+          status: session.endTime ? 'Finalizada' : 'Activa',
+          alerts: String(session.alertCount),
+          lastUpdate: formatDateTime(session.endTime ?? session.startTime),
+        })),
+      };
+    },
+    [reportFleetId, fleetsQuery.data, histSessionModels, deviceFleetIndex, histDateFrom, histDateTo],
+  );
+
+  const handleExportExcel = useCallback(() => {
+    exportReportToExcel(buildReportPayload(500));
+  }, [buildReportPayload]);
 
   const handleExportPdf = useCallback(() => {
-    exportReportToPdf({
-      title: `Reporte de Fatiga - ${histDateFrom} al ${histDateTo}`,
-      generatedAt: new Date().toLocaleString('es-DO'),
-      summaryItems: [
-        { label: 'Sesiones en el periodo', value: String(histSessionModels.length), detail: `Del ${histDateFrom} al ${histDateTo}` },
-        { label: 'Eventos registrados', value: String(histEventsQuery.data?.length ?? 0), detail: 'Alertas en tabla events' },
-        { label: 'Emergencias registradas', value: String(histEmergenciesQuery.data?.length ?? 0), detail: 'Alertas en emergency_alerts' },
-        { label: 'Fatiga promedio', value: formatNullableNumber(histAvgFatigue, 1) ?? 'N/D', detail: 'Calculado desde metrics_summary' },
-      ],
-      highlights: [
-        `${histSessionModels.filter((s) => (s.maxFatigue ?? 0) >= 60).length} sesiones con fatiga alta (>= 60 pts)`,
-        `${histSessionModels.filter((s) => s.emergencyCount > 0).length} sesiones con al menos una emergencia`,
-        `${histEmergenciesQuery.data?.length ?? 0} emergencias en total en el periodo`,
-      ],
-      rows: histSessionModels.slice(0, 200).map((session) => ({
-        vehicleId: session.vehicleId,
-        driverName: session.driverId,
-        drivingTime: formatMinutes(session.durationMinutes),
-        fatigueScore: formatNullableNumber(session.maxFatigue) ?? 'N/D',
-        status: session.endTime ? 'Finalizada' : 'Activa',
-        alerts: String(session.alertCount),
-        lastUpdate: formatDateTime(session.endTime ?? session.startTime),
-      })),
-    });
-  }, [histDateFrom, histDateTo, histSessionModels, histEventsQuery.data, histEmergenciesQuery.data, histAvgFatigue]);
+    exportReportToPdf(buildReportPayload(200));
+  }, [buildReportPayload]);
 
   const navigationItems: Array<{
     key: SectionKey;
@@ -1172,6 +1655,12 @@ const Index = () => {
       icon: Users,
     },
     {
+      key: 'flotas',
+      label: 'Flotas',
+      description: 'Flotas y dispositivos registrados',
+      icon: Truck,
+    },
+    {
       key: 'historico',
       label: 'Historico',
       description: 'Sesiones y reportes por periodo',
@@ -1180,13 +1669,11 @@ const Index = () => {
     {
       key: 'configuracion',
       label: 'Configuracion',
-      description: 'MQTT, Supabase y topics',
+      description: 'Conexion y base de datos',
       icon: Settings2,
     },
   ];
 
-  const activeSectionMeta =
-    navigationItems.find((item) => item.key === activeSection) ?? navigationItems[0];
 
   const handleConnect = useCallback(
     (config: MqttConfig) => {
@@ -1201,6 +1688,50 @@ const Index = () => {
     disconnect();
   }, [disconnect]);
 
+  const handleValidateDeviceCode = useCallback(
+    (code: string) => findDeviceByCode(supabaseConfig, code),
+    [supabaseConfig],
+  );
+
+  const handleAssignDevice = useCallback(
+    async (deviceId: string, fleetId: string) => {
+      await assignDeviceToFleet(supabaseConfig, deviceId, fleetId);
+      await queryClient.invalidateQueries({ queryKey: ['supabase', 'devices'] });
+    },
+    [queryClient, supabaseConfig],
+  );
+
+  const handleCreateFleet = useCallback(
+    async (input: { name: string; description: string }) => {
+      await createFleet(supabaseConfig, input);
+      await queryClient.invalidateQueries({ queryKey: ['supabase', 'fleets'] });
+    },
+    [queryClient, supabaseConfig],
+  );
+
+  const handleDeleteFleet = useCallback(
+    async (fleetId: string) => {
+      await deleteFleet(supabaseConfig, fleetId);
+      await queryClient.invalidateQueries({ queryKey: ['supabase', 'fleets'] });
+      await queryClient.invalidateQueries({ queryKey: ['supabase', 'devices'] });
+    },
+    [queryClient, supabaseConfig],
+  );
+
+  const handleUnlockAdmin = useCallback((password: string) => {
+    if (verifyAdminPassword(password)) {
+      setAdminUnlocked(true);
+      setIsAdmin(true);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const handleLockAdmin = useCallback(() => {
+    setAdminUnlocked(false);
+    setIsAdmin(false);
+  }, []);
+
   const lastMessage = messages[0] ?? null;
 
   return (
@@ -1213,7 +1744,7 @@ const Index = () => {
             </p>
             <p className="mt-2 text-sm font-semibold">Panel administrativo</p>
             <p className="mt-1 text-xs text-sidebar-foreground/70">
-              MQTT en vivo + Supabase historico
+              Monitoreo en tiempo real
             </p>
           </div>
         </SidebarHeader>
@@ -1247,35 +1778,23 @@ const Index = () => {
               <div className="rounded-2xl border border-sidebar-border bg-background/80 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium uppercase tracking-[0.18em] text-sidebar-foreground/70">
-                    MQTT
+                    Conexion
                   </span>
                   <Badge variant={getBadgeVariantForConnection(status === 'connected')}>
                     {status === 'connected' ? 'Conectado' : status === 'connecting' ? 'Conectando' : 'Desconectado'}
                   </Badge>
                 </div>
-                <p className="mt-2 text-xs text-sidebar-foreground/70">
-                  {savedConfig.host || 'Sin host'}:{savedConfig.port}
-                </p>
-                <p className="mt-1 text-xs text-sidebar-foreground/70">
-                  Tema: {savedConfig.topic || 'Sin tema'}
-                </p>
               </div>
 
               <div className="rounded-2xl border border-sidebar-border bg-background/80 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium uppercase tracking-[0.18em] text-sidebar-foreground/70">
-                    Supabase
+                    Base de datos
                   </span>
                   <Badge variant={supabaseStatusMeta.badgeVariant}>
                     {supabaseStatusMeta.badgeLabel}
                   </Badge>
                 </div>
-                <p className="mt-2 break-all text-xs text-sidebar-foreground/70">
-                  {supabaseConfig.enabled ? supabaseConfig.url : 'Faltan VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY'}
-                </p>
-                <p className="mt-1 text-xs text-sidebar-foreground/70">
-                  {supabaseStatusMeta.detail}
-                </p>
               </div>
 
               <div className="rounded-2xl border border-sidebar-border bg-background/80 p-3">
@@ -1283,84 +1802,32 @@ const Index = () => {
                   Ultimo mensaje
                 </p>
                 <p className="mt-2 text-xs text-sidebar-foreground/70">
-                  {lastMessage ? `${formatDateTime(lastMessage.timestamp)} en ${lastMessage.topic}` : 'Todavia sin mensajes entrantes'}
+                  {lastMessage ? formatDateTime(lastMessage.timestamp) : 'Todavia sin mensajes entrantes'}
                 </p>
               </div>
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
 
-        <SidebarFooter className="p-3">
-          <div className="space-y-3 rounded-2xl border border-sidebar-border bg-background/80 p-3">
-            <div className="flex flex-wrap gap-2">
-              <Badge variant={error === null ? 'success' : 'destructive'}>
-                {error === null ? 'Sin errores' : 'Error MQTT'}
-              </Badge>
-              <Badge variant={onlineVehicles.length > 0 ? 'success' : 'secondary'}>
-                {onlineVehicles.length} en linea
-              </Badge>
-            </div>
-            {status === 'connected' ? (
-              <Button variant="destructive" className="w-full" onClick={handleDisconnect}>
-                <WifiOff className="mr-2 h-4 w-4" />
-                Desconectar
+        {isAdmin && (
+          <SidebarFooter className="p-3">
+            <div className="rounded-2xl border border-sidebar-border bg-background/80 p-3">
+              <p className="mb-2 text-xs font-medium text-sidebar-foreground/70">Modo administrador</p>
+              <Button variant="outline" className="w-full" onClick={handleLockAdmin}>
+                <LogOut className="mr-2 h-4 w-4" />
+                Cerrar sesion
               </Button>
-            ) : (
-              <Button
-                className="w-full"
-                onClick={() =>
-                  handleConnect(savedConfig)
-                }
-                disabled={!savedConfig.host || !savedConfig.topic}
-              >
-                  <Wifi className="mr-2 h-4 w-4" />
-                  Conectar con configuracion guardada
-                </Button>
-            )}
-          </div>
-        </SidebarFooter>
+            </div>
+          </SidebarFooter>
+        )}
       </Sidebar>
 
       <SidebarInset>
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
-          <section className="rounded-3xl border border-border bg-card/80 p-6 shadow-sm">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <SidebarTrigger className="h-9 w-9 rounded-xl border border-border" />
-                  <Badge variant="outline" className="w-fit px-3 py-1 text-xs uppercase tracking-[0.22em]">
-                    Panel administrativo de SomnoAlert
-                  </Badge>
-                </div>
-                <div>
-                  <h1 className="text-3xl font-semibold tracking-tight">{activeSectionMeta.label}</h1>
-                  <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-                    {activeSectionMeta.description}. MQTT maneja el tiempo real, Supabase conserva la historia y este panel une ambos flujos operativos.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <Badge variant={getBadgeVariantForConnection(status === 'connected')}>
-                  {status === 'connected' ? 'MQTT conectado' : status === 'connecting' ? 'MQTT conectando' : 'MQTT desconectado'}
-                </Badge>
-                <Badge variant={supabaseStatusMeta.badgeVariant}>
-                  {supabaseStatusMeta.panelLabel}
-                </Badge>
-                <Button variant="outline" onClick={clearMessages}>
-                  Limpiar buffer MQTT
-                </Button>
-                <Button variant="outline" onClick={() => setActiveSection('configuracion')}>
-                  Ver configuracion
-                </Button>
-              </div>
-            </div>
-          </section>
-
           {activeSection === 'monitor' && (
             <div className="space-y-6">
               <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <Card className="gradient-card border-border/60 xl:col-span-1">
+                <Card className="gradient-card border-border/60">
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between">
                       <CardDescription>Vehiculos online</CardDescription>
@@ -1369,7 +1836,46 @@ const Index = () => {
                     <CardTitle>{onlineVehicles.length}</CardTitle>
                   </CardHeader>
                   <CardContent className="pt-0 text-sm text-muted-foreground">
-                    {fleetTelemetry.length} visibles entre MQTT y Supabase.
+                    {fleetTelemetry.length} vehiculos visibles.
+                  </CardContent>
+                </Card>
+
+                <Card className="gradient-card border-border/60">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-center justify-between">
+                      <CardDescription>Flotas registradas</CardDescription>
+                      <Truck className="h-5 w-5 text-primary" />
+                    </div>
+                    <CardTitle>{fleetCount}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="pt-0 text-sm text-muted-foreground">
+                    {registeredDeviceCount} dispositivos en total.
+                  </CardContent>
+                </Card>
+
+                <Card className="gradient-card border-border/60">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-center justify-between">
+                      <CardDescription>Dispositivos en linea</CardDescription>
+                      <Radio className="h-5 w-5 text-primary" />
+                    </div>
+                    <CardTitle>{devicesOnlineCount}/{registeredDeviceCount}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="pt-0 text-sm text-muted-foreground">
+                    Dispositivos registrados emitiendo telemetria.
+                  </CardContent>
+                </Card>
+
+                <Card className="gradient-card border-border/60">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-center justify-between">
+                      <CardDescription>Alertas activas</CardDescription>
+                      <AlertTriangle className="h-5 w-5 text-primary" />
+                    </div>
+                    <CardTitle>{activeAlertsCount}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="pt-0 text-sm text-muted-foreground">
+                    {activeEmergenciesCount} en emergencia ahora.
                   </CardContent>
                 </Card>
               </section>
@@ -1378,7 +1884,7 @@ const Index = () => {
                 <CardHeader>
                   <CardTitle>Flota en vivo</CardTitle>
                   <CardDescription>
-                    Vista consolidada por vehiculo usando el ultimo `ts` recibido por MQTT o almacenado en `telemetry_raw`.
+                    Vista consolidada por vehiculo con la ultima informacion recibida.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1392,8 +1898,8 @@ const Index = () => {
                         <TableHead>Nivel</TableHead>
                         <TableHead>Motivos</TableHead>
                         <TableHead>FPS</TableHead>
-                        <TableHead>MQTT</TableHead>
-                        <TableHead>Supabase</TableHead>
+                        <TableHead>En vivo</TableHead>
+                        <TableHead>Historial</TableHead>
                         <TableHead>Ultimo mensaje</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1401,7 +1907,7 @@ const Index = () => {
                       {fleetTelemetry.length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={10} className="text-center text-muted-foreground">
-                            No hay telemetria real todavia. Conecta MQTT o configura Supabase para poblar esta vista.
+                            No hay telemetria disponible todavia.
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -1527,7 +2033,7 @@ const Index = () => {
               <CardHeader>
                 <CardTitle>Feed unificado de alertas y emergencias</CardTitle>
                 <CardDescription>
-                  Combina alertas activas por MQTT con el historial persistido en `events` y `emergency_alerts`.
+                  Combina las alertas activas con el historial registrado.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -1550,8 +2056,8 @@ const Index = () => {
                       <TableRow>
                         <TableCell colSpan={9} className="text-center text-muted-foreground">
                           {supabaseHistoricalEmpty
-                            ? 'Supabase responde, pero `events` y `emergency_alerts` todavia no tienen filas historicas.'
-                            : 'No hay alertas activas en MQTT ni registros historicos en Supabase para mostrar.'}
+                            ? 'Aun no hay alertas registradas en el historial.'
+                            : 'No hay alertas activas ni registros historicos para mostrar.'}
                         </TableCell>
                       </TableRow>
                     ) : (
@@ -1610,8 +2116,8 @@ const Index = () => {
                           <TableRow>
                             <TableCell colSpan={7} className="text-center text-muted-foreground">
                               {supabaseHistoricalEmpty
-                                ? 'Supabase responde, pero `sessions` todavia no tiene filas activas. Tampoco hay suficiente telemetria en vivo para construirlas.'
-                                : 'No hay filas activas en `sessions` ni suficiente telemetria en vivo para construir sesiones activas.'}
+                                ? 'Aun no hay sesiones activas registradas.'
+                                : 'No hay sesiones activas ni suficiente telemetria en vivo en este momento.'}
                             </TableCell>
                           </TableRow>
                         ) : (
@@ -1636,7 +2142,7 @@ const Index = () => {
                   <CardHeader>
                     <CardTitle>Fatiga sostenida ultimos 30 minutos</CardTitle>
                     <CardDescription>
-                      Calculado con `metrics_summary` para ubicar sesiones con comportamiento sostenido.
+                      Ubica las sesiones con comportamiento sostenido.
                     </CardDescription>
                     {(metricsQuery.data?.length ?? 0) === 0 && sustainedFatigueSummary.length > 0 && (
                       <Badge variant="warning" className="w-fit">
@@ -1647,7 +2153,7 @@ const Index = () => {
                   <CardContent className="space-y-3">
                     {sustainedFatigueSummary.length === 0 ? (
                       <p className="text-sm text-muted-foreground">
-                        No hay filas recientes en `metrics_summary` ni suficiente telemetria para estimar fatiga sostenida.
+                        No hay datos recientes suficientes para estimar fatiga sostenida.
                       </p>
                     ) : (
                       sustainedFatigueSummary.map((item) => (
@@ -1703,8 +2209,8 @@ const Index = () => {
                         <TableRow>
                           <TableCell colSpan={10} className="text-center text-muted-foreground">
                             {supabaseHistoricalEmpty
-                              ? 'Supabase responde, pero `sessions`, `metrics_summary` y `telemetry_raw` todavia estan vacias.'
-                              : '`sessions`, `metrics_summary` y `telemetry_raw` siguen sin datos suficientes para construir historial.'}
+                              ? 'Aun no hay historial de sesiones disponible.'
+                              : 'No hay datos suficientes para construir el historial de sesiones.'}
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -1764,8 +2270,8 @@ const Index = () => {
                           <TableRow>
                             <TableCell colSpan={8} className="text-center text-muted-foreground">
                               {supabaseHistoricalEmpty
-                                ? 'Supabase responde, pero todavia no hay historial suficiente en las tablas para perfilar conductores.'
-                                : 'No hay historial suficiente en Supabase ni telemetria acumulada para perfilar conductores.'}
+                                ? 'Aun no hay historial suficiente para perfilar conductores.'
+                                : 'No hay historial ni telemetria acumulada suficiente para perfilar conductores.'}
                             </TableCell>
                           </TableRow>
                         ) : (
@@ -1849,7 +2355,7 @@ const Index = () => {
                 <CardHeader>
                   <CardTitle>Periodo de consulta</CardTitle>
                   <CardDescription>
-                    Filtra sesiones, eventos y emergencias por rango de fechas. Los datos se cargan bajo demanda desde Supabase.
+                    Filtra sesiones, eventos y emergencias por rango de fechas.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1875,6 +2381,21 @@ const Index = () => {
                         className="rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground"
                       />
                     </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs text-muted-foreground">Flota</label>
+                      <select
+                        value={reportFleetId}
+                        onChange={(e) => setReportFleetId(e.target.value)}
+                        className="rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground"
+                      >
+                        <option value="all">Todas las flotas</option>
+                        {(fleetsQuery.data ?? []).map((fleet) => (
+                          <option key={fleet.id} value={fleet.id}>
+                            {fleet.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div className="flex items-center gap-2 pb-0.5">
                       <Button
                         variant="outline"
@@ -1897,7 +2418,7 @@ const Index = () => {
                     </div>
                     {!supabaseConfig.enabled && (
                       <p className="text-sm text-muted-foreground">
-                        Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para activar el historico.
+                        Conecta la base de datos desde Configuracion para activar el historico.
                       </p>
                     )}
                   </div>
@@ -1912,7 +2433,7 @@ const Index = () => {
                       <Clock3 className="h-5 w-5 text-primary" />
                     </div>
                     <CardTitle>
-                      {histSessionsQuery.isLoading ? '...' : histSessionModels.length}
+                      {histSessionsQuery.isLoading || histTelemetryQuery.isLoading ? '...' : histSessionModels.length}
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="pt-0 text-sm text-muted-foreground">
@@ -1958,7 +2479,7 @@ const Index = () => {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="pt-0 text-sm text-muted-foreground">
-                    Promedio de metrics_summary.
+                    Promedio general de fatiga.
                   </CardContent>
                 </Card>
               </section>
@@ -1973,7 +2494,7 @@ const Index = () => {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {histSessionsQuery.isLoading ? (
+                  {histSessionsQuery.isLoading || histTelemetryQuery.isLoading ? (
                     <p className="py-8 text-center text-sm text-muted-foreground">Cargando sesiones...</p>
                   ) : (
                     <Table>
@@ -1996,7 +2517,7 @@ const Index = () => {
                           <TableRow>
                             <TableCell colSpan={10} className="text-center text-muted-foreground">
                               {!supabaseConfig.enabled
-                                ? 'Configura Supabase para ver el historico de sesiones.'
+                                ? 'Conecta la base de datos para ver el historico de sesiones.'
                                 : 'No hay sesiones en el rango seleccionado.'}
                             </TableCell>
                           </TableRow>
@@ -2027,8 +2548,8 @@ const Index = () => {
                   <CardTitle>Eventos del periodo</CardTitle>
                   <CardDescription>
                     {histAlertFeed.length > 100
-                      ? `Mostrando primeros 100 de ${histAlertFeed.length} registros de \`events\` y \`emergency_alerts\`.`
-                      : `${histAlertFeed.length} registros de \`events\` y \`emergency_alerts\`.`}
+                      ? `Mostrando primeros 100 de ${histAlertFeed.length} registros.`
+                      : `${histAlertFeed.length} registros.`}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -2052,7 +2573,7 @@ const Index = () => {
                           <TableRow>
                             <TableCell colSpan={7} className="text-center text-muted-foreground">
                               {!supabaseConfig.enabled
-                                ? 'Configura Supabase para ver eventos historicos.'
+                                ? 'Conecta la base de datos para ver eventos historicos.'
                                 : 'No hay eventos en el rango seleccionado.'}
                             </TableCell>
                           </TableRow>
@@ -2061,7 +2582,7 @@ const Index = () => {
                             <TableRow key={alert.id}>
                               <TableCell>{formatDateTime(alert.timestamp)}</TableCell>
                               <TableCell>{formatAlertSource(alert.source)}</TableCell>
-                              <TableCell className="font-mono text-xs">{alert.vehicleId}</TableCell>
+                              <TableCell className="font-mono text-xs">{alert.sessionId ?? 'sin-session'}</TableCell>
                               <TableCell>{alert.kind}</TableCell>
                               <TableCell>
                                 <Badge variant={severityToBadgeVariant(alert.severity)}>
@@ -2081,8 +2602,33 @@ const Index = () => {
             </div>
           )}
 
-          {activeSection === 'configuracion' && (
+          {activeSection === 'flotas' && (
+            <FleetManager
+              fleets={fleetsQuery.data ?? []}
+              devices={devicesQuery.data ?? []}
+              onlineVehicleIds={onlineVehicleIds}
+              detectedVehicleIds={detectedVehicleIds}
+              loading={fleetsQuery.isLoading || devicesQuery.isLoading}
+              error={getErrorMessage(fleetsQuery.error) ?? getErrorMessage(devicesQuery.error)}
+              isAdmin={isAdmin}
+              onValidateCode={handleValidateDeviceCode}
+              onAssignDevice={handleAssignDevice}
+              onCreateFleet={handleCreateFleet}
+              onDeleteFleet={handleDeleteFleet}
+            />
+          )}
+
+          {activeSection === 'configuracion' && !isAdmin && (
+            <AdminUnlockCard onUnlock={handleUnlockAdmin} />
+          )}
+
+          {activeSection === 'configuracion' && isAdmin && (
             <div className="space-y-6">
+              <div className="flex justify-end">
+                <Button variant="outline" onClick={handleLockAdmin}>
+                  Bloquear configuracion
+                </Button>
+              </div>
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.05fr_0.95fr]">
                 <ConnectionForm
                   status={status}
@@ -2160,7 +2706,7 @@ const Index = () => {
                       'VITE_EMQX_TLS=true',
                       'VITE_MQTT_TRANSPORT=websockets',
                       'VITE_MQTT_WS_PATH=/mqtt',
-                      'VITE_MQTT_SUBSCRIBE_TOPIC=fleet/+/telemetry',
+                      'VITE_MQTT_SUBSCRIBE_TOPIC=test/connection',
                       'VITE_MQTT_QOS=1',
                       'VITE_MQTT_CLIENT_ID=somnoalert-admin-web-01',
                     ]}
@@ -2184,6 +2730,55 @@ const Index = () => {
     </SidebarProvider>
   );
 };
+
+function AdminUnlockCard({ onUnlock }: { onUnlock: (password: string) => boolean }) {
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const submit = () => {
+    if (!onUnlock(password)) {
+      setErrorMsg('Contrasena incorrecta.');
+      setPassword('');
+    }
+  };
+
+  return (
+    <Card className="mx-auto max-w-md">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <ShieldAlert className="h-5 w-5 text-primary" />
+          Configuracion protegida
+        </CardTitle>
+        <CardDescription>
+          Ingresa la contrasena de administrador para ver y editar la configuracion.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Label htmlFor="admin-password">Contrasena</Label>
+        <Input
+          id="admin-password"
+          type="password"
+          value={password}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            setErrorMsg(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              submit();
+            }
+          }}
+          autoFocus
+        />
+        {errorMsg && <p className="text-sm text-destructive">{errorMsg}</p>}
+        <Button className="w-full" onClick={submit}>
+          Desbloquear
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
 function InfoListCard({
   title,

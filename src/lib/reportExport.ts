@@ -6,6 +6,7 @@ export interface ReportSummaryItem {
 
 export interface ReportRow {
   vehicleId: string;
+  fleet: string;
   driverName: string;
   drivingTime: string;
   fatigueScore: string;
@@ -190,6 +191,7 @@ export function exportReportToExcel(payload: ReportExportPayload): void {
     .map(
       (row) => `<tr>
   <td>${escapeHtml(row.vehicleId)}</td>
+  <td>${escapeHtml(row.fleet)}</td>
   <td>${escapeHtml(row.driverName)}</td>
   <td>${escapeHtml(row.drivingTime)}</td>
   <td>${escapeHtml(row.fatigueScore)}</td>
@@ -245,6 +247,7 @@ export function exportReportToExcel(payload: ReportExportPayload): void {
     <thead>
       <tr>
         <th>ID Vehiculo</th>
+        <th>Flota</th>
         <th>Conductor</th>
         <th>Tiempo de conduccion</th>
         <th>Fatiga</th>
@@ -284,7 +287,7 @@ export function exportReportToPdf(payload: ReportExportPayload): void {
   lines.push('', 'Reporte por conductor');
   payload.rows.forEach((row) => {
     lines.push(
-      `${row.vehicleId} | ${row.driverName} | ${row.drivingTime} | ${row.fatigueScore} | ${row.status} | ${row.alerts} alertas | ${row.lastUpdate}`,
+      `${row.vehicleId} | ${row.fleet} | ${row.driverName} | ${row.drivingTime} | ${row.fatigueScore} | ${row.status} | ${row.alerts} alertas | ${row.lastUpdate}`,
     );
   });
 

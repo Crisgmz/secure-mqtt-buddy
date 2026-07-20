@@ -88,7 +88,7 @@ export function ConnectionForm({
                 id="host"
                 value={config.host}
                 onChange={(e) => setConfig({ ...config, host: e.target.value })}
-                placeholder="hbc0fc94.ala.us-east-1.emqxsl.com"
+                placeholder="tu-host.emqxsl.com"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
@@ -115,7 +115,7 @@ export function ConnectionForm({
                 id="username"
                 value={config.username}
                 onChange={(e) => setConfig({ ...config, username: e.target.value })}
-                placeholder="Cristian"
+                placeholder="usuario"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
@@ -129,7 +129,7 @@ export function ConnectionForm({
                 type="password"
                 value={config.password}
                 onChange={(e) => setConfig({ ...config, password: e.target.value })}
-                placeholder="Noviembre0824@"
+                placeholder="••••••••"
                 disabled={isConnected}
                 className="font-mono text-sm"
               />
