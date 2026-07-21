@@ -1,58 +1,61 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* SomnoAlert Admin Panel - Light Professional Theme */
+
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 215 15% 12%;
+    --background: 0 0% 98%;
+    --foreground: 222 47% 11%;
 
-    --card: 210 20% 98%;
-    --card-foreground: 215 15% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --card-elevated: 210 20% 96%;
 
-    --popover: 210 20% 98%;
-    --popover-foreground: 215 15% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
 
-    --sidebar: 210 20% 96%;
-    --sidebar-foreground: 215 15% 12%;
-    --sidebar-border: 210 15% 85%;
-    --sidebar-ring: 207 90% 55%;
-    --sidebar-accent: 207 90% 55%;
-    --sidebar-accent-foreground: 0 0% 100%;
+    --primary: 221 83% 53%;
+    --primary-foreground: 210 40% 98%;
 
-    --primary: 207 90% 55%;
-    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
 
-    --secondary: 220 30% 94%;
-    --secondary-foreground: 215 15% 12%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
 
-    --muted: 210 25% 93%;
-    --muted-foreground: 215 15% 45%;
+    --accent: 210 40% 96%;
+    --accent-foreground: 222 47% 11%;
 
-    --accent: 207 90% 55%;
-    --accent-foreground: 0 0% 100%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 40% 98%;
 
-    --destructive: 0 80% 60%;
-    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --input-bg: 0 0% 100%;
+    --input-border: 214 32% 82%;
+    --ring: 221 83% 53%;
 
-    --success: 145 75% 45%;
-    --success-foreground: 0 0% 100%;
+    --radius: 0.5rem;
 
-    --warning: 40 95% 62%;
-    --warning-foreground: 215 15% 12%;
+    /* Metric colors */
+    --metric-primary: 221 83% 53%;
+    --metric-secondary: 262 83% 58%;
+    --metric-success: 142 71% 45%;
+    --metric-warning: 38 92% 50%;
+    --metric-danger: 0 84% 60%;
+    --metric-info: 199 89% 48%;
+    --metric-purple: 262 83% 58%;
 
-    --border: 210 20% 90%;
-    --input: 210 20% 95%;
-    --ring: 207 90% 55%;
-
-    --radius: 0.75rem;
-
-    --font-sans: 'Inter', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
-
-    --shadow-card: 0 4px 24px hsl(0 0% 0% / 0.08);
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-primary: 221 83% 53%;
+    --sidebar-primary-foreground: 210 40% 98%;
+    --sidebar-accent: 210 40% 96%;
+    --sidebar-accent-foreground: 222 47% 11%;
+    --sidebar-border: 214 32% 91%;
+    --sidebar-ring: 221 83% 53%;
   }
 }
 
@@ -62,48 +65,13 @@
   }
 
   body {
-    @apply bg-background text-foreground font-sans antialiased;
-  }
-
-  .font-mono {
-    font-family: var(--font-mono);
+    @apply bg-background text-foreground antialiased;
+    font-family: 'Inter', system-ui, sans-serif;
   }
 }
 
 @layer utilities {
-  .gradient-primary {
-    @apply bg-primary;
-  }
-
-  .gradient-card {
-    @apply bg-card;
-  }
-
-  .animate-pulse-glow {
-    animation: pulse-glow 2s ease-in-out infinite;
-  }
-
-  @keyframes pulse-glow {
-    0%, 100% {
-      box-shadow: 0 0 10px hsl(175 80% 45% / 0.3);
-    }
-    50% {
-      box-shadow: 0 0 25px hsl(175 80% 45% / 0.5);
-    }
-  }
-
-  .animate-fade-in {
-    animation: fade-in 0.3s ease-out;
-  }
-
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
   }
 }

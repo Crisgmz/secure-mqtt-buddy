@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  # 🌐 Frontend React (Vite)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
+      - VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
+      - VITE_MQTT_BRIDGE_URL=${VITE_MQTT_BRIDGE_URL}
+    volumes:
+      - .:/app
+      - /app/node_modules
+    networks:
+      - somnoalert-net
+    depends_on:
+      - mqtt-bridge
+      - mqtt-service
+
+  # 🔌 WebSocket Bridge para MQTT (cliente navegador)
+  mqtt-bridge:
+    image: node:20-alpine
+    working_dir: /app
+    command: node scripts/mqtt-bridge.mjs
+    ports:
+      - "8787:8787"
+    environment:
+      - MQTT_BRIDGE_PORT=8787
+    volumes:
+      - .:/app
+      - /app/node_modules
+    networks:
+      - somnoalert-net
+    depends_on:
+      - emqx
+
+  # 📡 Backend MQTT → Supabase Service
+  mqtt-service:
+    image: node:20-alpine
+    working_dir: /app
+    command: node scripts/mqtt-supabase-service.mjs
+    environment:
+      - EMQX_HOST=emqx
+      - EMQX_PORT=1883
+      - EMQX_USERNAME=${EMQX_USERNAME:-admin}
+      - EMQX_PASSWORD=${EMQX_PASSWORD:-public}
+      - EMQX_TLS=false
+      - MQTT_TOPIC=test/connection
+      - MQTT_QOS=1
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - NODE_ENV=production
+    volumes:
+      - .:/app:ro
+      - /app/node_modules
+      - ./logs:/app/logs
+    networks:
+      - somnoalert-net
+    depends_on:
+      - emqx
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('mqtt').connect('mqtt://emqx:1883').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # 🎯 EMQX Broker (local para desarrollo/testing)
+  emqx:
+    image: emqx/emqx:latest
+    ports:
+      - "1883:1883"      # MQTT
+      - "8883:8883"      # MQTT over TLS
+      - "8083:8083"      # WebSocket
+      - "18083:18083"    # Dashboard
+    environment:
+      - EMQX_NAME=emqx
+      - EMQX_HOST=127.0.0.1
+    volumes:
+      - emqx-data:/opt/emqx/data
+    networks:
+      - somnoalert-net
+    restart: unless-stopped
+
+  # 💾 PostgreSQL (si Supabase está en la nube, no necesario)
+  # postgres:
+  #   image: postgres:15-alpine
+  #   environment:
+  #     POSTGRES_PASSWORD: postgres
+  #     POSTGRES_USER: postgres
+  #     POSTGRES_DB: somnoalert
+  #   volumes:
+  #     - postgres-data:/var/lib/postgresql/data
+  #   networks:
+  #     - somnoalert-net
+
+networks:
+  somnoalert-net:
+    driver: bridge
+
+volumes:
+  emqx-data:
+  # postgres-data:
