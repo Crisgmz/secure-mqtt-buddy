@@ -17,15 +17,12 @@ COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.jso
 COPY public public
 COPY src src
 
+# Los ARG se exponen como variables de entorno al RUN solo cuando
+# llegan con valor; si faltan, el código usa sus fallbacks.
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_MQTT_BRIDGE_URL
 ARG VITE_EMQX_WSS_PORT
-
-ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
-    VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY \
-    VITE_MQTT_BRIDGE_URL=$VITE_MQTT_BRIDGE_URL \
-    VITE_EMQX_WSS_PORT=$VITE_EMQX_WSS_PORT
 
 RUN npm run build
 

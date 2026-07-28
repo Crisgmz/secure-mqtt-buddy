@@ -11,8 +11,8 @@ const FALLBACK_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_AAfK9SZWZWAEUtswo7DvNw
 // import { supabase } from "@/integrations/supabase/client";
 
 export const supabase = createClient<Database>(
-  SUPABASE_URL ?? FALLBACK_SUPABASE_URL,
-  SUPABASE_PUBLISHABLE_KEY ?? FALLBACK_SUPABASE_PUBLISHABLE_KEY,
+  SUPABASE_URL || FALLBACK_SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY || FALLBACK_SUPABASE_PUBLISHABLE_KEY,
   {
     auth: {
       storage: localStorage,
