@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Eye, AlertTriangle, Clock, Gauge, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,15 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { TableSkeleton } from './Skeletons';
-import { levelLabel, paramLabel, formatDateTime, shortSession } from '@/lib/labels';
+import { levelLabel, paramLabel, formatDateTime, shortSession, makeFleetLookup, makeDriverLookup } from '@/lib/labels';
+import { useRegisteredVehicles } from '@/hooks/useRegisteredVehicles';
+
+type FleetDeviceRow = {
+  device_code: string | null;
+  vehicle_id: string | null;
+  name: string | null;
+  fleet_number: string | null;
+};
 
 // Matches Raspberry sessions table
 interface ActiveSession {
@@ -42,9 +50,15 @@ interface TelemetryPayload {
     emergencyflag?: boolean;
     emergencytype?: string | null;
   };
+  drowsiness?: {
+    committed_level?: number;
+    corroborated?: boolean;
+    face_quality_ok?: boolean;
+  };
   sys?: {
     fps?: number;
     status?: string;
+    calibrated?: boolean;
   };
 }
 
@@ -86,6 +100,23 @@ export const ActiveDrivers = () => {
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'vehicle' | 'fatigue' | 'time'>('fatigue');
+  const [fleetDevices, setFleetDevices] = useState<FleetDeviceRow[]>([]);
+  const [driverRows, setDriverRows] = useState<{ driver_code: string; name: string | null }[]>([]);
+
+  useEffect(() => {
+    supabase
+      .from('devices')
+      .select('device_code, vehicle_id, name, fleet_number')
+      .then(({ data }) => { if (data) setFleetDevices(data as FleetDeviceRow[]); });
+    supabase
+      .from('drivers')
+      .select('driver_code, name')
+      .then(({ data }) => { if (data) setDriverRows(data as { driver_code: string; name: string | null }[]); });
+  }, []);
+
+  const fleetLabel = useMemo(() => makeFleetLookup(fleetDevices), [fleetDevices]);
+  const driverLabel = useMemo(() => makeDriverLookup(driverRows), [driverRows]);
+  const { isRegistered } = useRegisteredVehicles();
 
   const fetchLatestTelemetry = async (vehicleIds: string[]) => {
     if (!vehicleIds.length) return;
@@ -99,7 +130,7 @@ export const ActiveDrivers = () => {
 
       if (!error && data) {
         const telemetry: TelemetryByVehicle = {};
-        (data as any[]).forEach((row) => {
+        (data as Array<{ vehicle_id: string; payload: TelemetryPayload; ts: string }>).forEach((row) => {
           if (!telemetry[row.vehicle_id]) {
             telemetry[row.vehicle_id] = {
               payload: row.payload as TelemetryPayload,
@@ -141,8 +172,21 @@ export const ActiveDrivers = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // Filter and sort
-  const filtered = sessions
+  // UNA fila por vehículo = su estado actual. Se dedupe porque el equipo crea un
+  // session_id nuevo en cada arranque y las sesiones viejas quedan colgadas
+  // (end_time nulo); todas comparten el mismo vehículo. Solo "en vivo" (< 2 min).
+  const RECENT_MS = 2 * 60 * 1000;
+  const liveByVehicle = new Map<string, ActiveSession>();
+  for (const s of sessions) {
+    if (!isRegistered(s.vehicle_id)) continue; // no mostrar hasta que el equipo esté agregado
+    const t = telemetryByVehicle[s.vehicle_id];
+    if (!t || Date.now() - new Date(t.ts).getTime() >= RECENT_MS) continue;
+    const existing = liveByVehicle.get(s.vehicle_id);
+    if (!existing || new Date(s.start_time).getTime() > new Date(existing.start_time).getTime()) {
+      liveByVehicle.set(s.vehicle_id, s);
+    }
+  }
+  const filtered = Array.from(liveByVehicle.values())
     .filter(s =>
       !searchTerm ||
       s.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -186,7 +230,7 @@ export const ActiveDrivers = () => {
         </div>
         <select
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as any)}
+          onChange={(e) => setSortBy(e.target.value as 'vehicle' | 'fatigue' | 'time')}
           className="px-3 py-2 rounded-md border border-border bg-card text-foreground text-sm"
         >
           <option value="fatigue">Ordenar por Fatiga</option>
@@ -225,14 +269,25 @@ export const ActiveDrivers = () => {
                   filtered.map((session) => {
                     const telemetry = telemetryByVehicle[session.vehicle_id];
                     const liveScore = telemetry?.payload?.score?.fatigue_score ?? session.max_fatigue;
-                    const liveLevel = telemetry?.payload?.score?.level ?? 0;
+                    // Nivel a mostrar = committed_level (corroborado), no el nivel crudo.
+                    const liveLevel =
+                      telemetry?.payload?.drowsiness?.committed_level ??
+                      telemetry?.payload?.score?.level ?? 0;
                     const liveLabel = levelLabel(liveLevel, telemetry?.payload?.score?.label);
+                    const calibrating = telemetry?.payload?.sys?.calibrated === false;
                     const alertActive = telemetry?.payload?.alerts?.active ?? false;
+                    const { fleet: fleetName, detail: fleetDetail } = fleetLabel(session.vehicle_id);
+                    const driverName = driverLabel(session.driver_id).name;
 
                     return (
                       <tr key={session.session_id} className="border-b border-border hover:bg-muted/50 transition-colors">
-                        <td className="p-4 font-mono text-sm text-foreground">{session.vehicle_id}</td>
-                        <td className="p-4 text-foreground">{session.driver_id}</td>
+                        <td className="p-4">
+                          <p className="font-medium text-foreground text-sm">{fleetName}</p>
+                          {fleetDetail && (
+                            <p className="text-[11px] text-muted-foreground font-mono">{fleetDetail}</p>
+                          )}
+                        </td>
+                        <td className="p-4 text-foreground">{driverName}</td>
                         <td className="p-4">
                           <div className="flex items-center gap-2 text-foreground">
                             <Clock className="h-4 w-4 text-muted-foreground" />
@@ -248,9 +303,13 @@ export const ActiveDrivers = () => {
                           </div>
                         </td>
                         <td className="p-4">
-                          <Badge className={`${getFatigueColor(liveScore)} border`} variant="outline">
-                            {liveLabel} ({liveScore}%)
-                          </Badge>
+                          {calibrating ? (
+                            <Badge variant="secondary" className="gap-1">Calibrando…</Badge>
+                          ) : (
+                            <Badge className={`${getFatigueColor(liveScore)} border`} variant="outline">
+                              {liveLabel} ({liveScore}%)
+                            </Badge>
+                          )}
                         </td>
                         <td className="p-4">
                           <Dialog open={selectedSession === session.session_id} onOpenChange={(open) => {
@@ -263,7 +322,7 @@ export const ActiveDrivers = () => {
                             </DialogTrigger>
                             <DialogContent className="max-w-2xl">
                               <DialogHeader>
-                                <DialogTitle>Detalles - {session.vehicle_id}</DialogTitle>
+                                <DialogTitle>Detalles - {fleetName}</DialogTitle>
                               </DialogHeader>
 
                               {telemetry && (
@@ -271,9 +330,11 @@ export const ActiveDrivers = () => {
                                   <p className="text-xs text-muted-foreground mb-2">Estado actual (última lectura)</p>
                                   <div className="flex flex-wrap gap-4 text-sm">
                                     <span><strong>Fatiga:</strong> {telemetry.payload.score?.fatigue_score ?? '—'}%</span>
-                                    <span><strong>Nivel:</strong> {levelLabel(telemetry.payload.score?.level, telemetry.payload.score?.label)}</span>
+                                    <span><strong>Nivel:</strong> {levelLabel(telemetry.payload.drowsiness?.committed_level ?? telemetry.payload.score?.level, telemetry.payload.score?.label)}</span>
+                                    <span><strong>Corroborado:</strong> {telemetry.payload.drowsiness?.corroborated ? 'Sí' : 'No'}</span>
                                     <span><strong>Alerta:</strong> {telemetry.payload.alerts?.active ? 'Sí' : 'No'}</span>
                                     <span><strong>FPS:</strong> {telemetry.payload.sys?.fps?.toFixed(1) ?? '—'}</span>
+                                    <span><strong>Calibrado:</strong> {telemetry.payload.sys?.calibrated === false ? 'Calibrando…' : 'Sí'}</span>
                                   </div>
                                   {telemetry.payload.score?.reasons && telemetry.payload.score.reasons.length > 0 && (
                                     <div className="mt-2 text-xs text-muted-foreground">

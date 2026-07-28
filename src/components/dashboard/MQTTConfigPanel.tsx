@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Card } from '@/components/ui/card';
 import { toast } from '@/hooks/use-toast';
+import { testMqttConnection, type MqttTestResult } from '@/lib/mqttTest';
 
 export interface MQTTConfig {
   host: string;
@@ -29,7 +30,7 @@ interface MQTTConfigPanelProps {
   defaultConfig?: MQTTConfig;
 }
 
-const DEFAULT_CONFIG: MQTTConfig = {
+export const DEFAULT_CONFIG: MQTTConfig = {
   host: 'hbc0fc94.ala.us-east-1.emqxsl.com',
   port: '8883',
   username: 'Cristian',
@@ -81,6 +82,8 @@ export const MQTTConfigPanel = ({
   const [showPassword, setShowPassword] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [localConfig, setLocalConfig] = useState<MQTTConfig | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<MqttTestResult | null>(null);
 
   // Load saved config from localStorage
   useEffect(() => {
@@ -121,6 +124,24 @@ export const MQTTConfigPanel = ({
 
   const handleLoadPreset = (preset: MQTTConfig) => {
     setConfig(preset);
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    const result = await testMqttConnection({
+      host: config.host,
+      port: config.port,
+      username: config.username,
+      password: config.password,
+    });
+    setTestResult(result);
+    setTesting(false);
+    if (result.ok) {
+      toast({ title: '✅ Conexión exitosa', description: result.message });
+    } else {
+      toast({ title: 'No se pudo conectar', description: result.message, variant: 'destructive' });
+    }
   };
 
   const handleCopy = (text: string, field: string) => {
@@ -331,10 +352,33 @@ export const MQTTConfigPanel = ({
             </Card>
           )}
 
+          {/* Resultado de la prueba de conexión */}
+          {testResult && (
+            <div
+              className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${
+                testResult.ok
+                  ? 'border-green-200 bg-green-500/10 text-green-700'
+                  : 'border-red-200 bg-red-500/10 text-red-700'
+              }`}
+            >
+              {testResult.ok ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
+              {testResult.message}
+            </div>
+          )}
+
           {/* Botones de acción */}
           <div className="flex gap-2 justify-end">
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancelar
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleTest}
+              className="gap-2"
+              disabled={testing || !config.host}
+            >
+              <RefreshCw className={`h-4 w-4 ${testing ? 'animate-spin' : ''}`} />
+              {testing ? 'Probando…' : 'Probar conexión'}
             </Button>
             <Button
               onClick={handleSave}

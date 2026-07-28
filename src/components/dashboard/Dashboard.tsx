@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { MQTTConfig } from './MQTTConfigPanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Button } from '@/components/ui/button';
-import { Settings, AlertCircle } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { ActiveDrivers } from './ActiveDrivers';
 import { RecentEvents } from './RecentEvents';
@@ -11,12 +7,12 @@ import { AppLogs } from './AppLogs';
 import { ReportSection } from './ReportSection';
 import { MQTTStatus } from './MQTTStatus';
 import { DrowsinessTrendChart, MetricsComparisonChart } from './Charts';
+import { useMqttConnection } from '@/contexts/MqttContext';
 
 type DashboardStats = {
   activeDrivers: number;
   alertsToday: number;
   lastTelemetryTs: string | null;
-  mqttConnected: boolean;
 };
 
 const formatTimeSince = (timestamp?: string | null) => {
@@ -33,40 +29,57 @@ const Dashboard = () => {
     activeDrivers: 0,
     alertsToday: 0,
     lastTelemetryTs: null,
-    mqttConnected: false,
   });
-  const [mqttConfig, setMqttConfig] = useState<MQTTConfig | null>(null);
+  // Conexion MQTT global: persiste al navegar entre paginas (no se reinicia el contador).
+  const {
+    connected: mqttConnected,
+    connectedSince,
+    config: mqttConfig,
+  } = useMqttConnection();
 
   const fetchStats = async () => {
     try {
       const todayIso = new Date();
       todayIso.setHours(0, 0, 0, 0);
 
-      const [{ count: activeDrivers }, { count: alertsToday }, latestTelemetry] = await Promise.all([
+      // "En línea" = conductores que transmitieron en los últimos 2 min (no sesiones
+      // con end_time nulo, que quedan colgadas si el equipo se apaga sin red).
+      const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+
+      const [onlineRes, { count: alertsToday }, latestTelemetry] = await Promise.all([
         supabase
-          .from('sessions')
-          .select('session_id', { count: 'exact', head: true })
-          .is('end_time', null),
+          .from('telemetry_raw')
+          .select('driver_id')
+          .gte('ts', since)
+          .order('ts', { ascending: false })
+          .limit(500),
         supabase
           .from('emergency_alerts')
           .select('id', { count: 'exact', head: true })
           .gte('ts', todayIso.toISOString()),
         supabase
           .from('telemetry_raw')
-          .select('ts, payload')
+          .select('ts, created_at')
           .order('ts', { ascending: false })
           .limit(1)
           .maybeSingle(),
       ]);
 
-      const lastTelemetryTs = latestTelemetry?.data?.ts ?? null;
-      const mqttConnected = !!lastTelemetryTs && (Date.now() - new Date(lastTelemetryTs).getTime()) < 20000;
+      const onlineDrivers = new Set(
+        ((onlineRes.data ?? []) as { driver_id: string | null }[])
+          .map((r) => r.driver_id)
+          .filter((x): x is string => !!x && x !== 'driver_unknown'),
+      ).size;
+
+      // Ordenamos por `ts` (indexado, rápido). Se prefiere `ts` como hora del dato
+      // y `created_at` como respaldo por si faltara.
+      const latest = latestTelemetry?.data ?? null;
+      const lastTelemetryTs = latest?.ts ?? latest?.created_at ?? null;
 
       setStats({
-        activeDrivers: activeDrivers || 0,
+        activeDrivers: onlineDrivers,
         alertsToday: alertsToday || 0,
         lastTelemetryTs,
-        mqttConnected,
       });
     } catch (error) {
       console.error('Error fetching dashboard stats:', error);
@@ -79,15 +92,6 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('mqtt_config');
-      if (saved) setMqttConfig(JSON.parse(saved));
-    } catch (error) {
-      console.error('Error reading mqtt_config:', error);
-    }
-  }, []);
-
   const operationLabel = useMemo(() => formatTimeSince(stats.lastTelemetryTs), [stats.lastTelemetryTs]);
 
   return (
@@ -98,31 +102,13 @@ const Dashboard = () => {
           <p className="text-muted-foreground">Monitoreo en tiempo real de conductores y eventos del sistema</p>
         </div>
 
-        {!stats.mqttConnected && (
-          <div className="bg-yellow-500/10 border border-yellow-200/50 rounded-lg p-4 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <AlertCircle className="h-5 w-5 text-yellow-600" />
-              <div>
-                <p className="font-semibold text-yellow-900">No hay telemetría fresca en este momento</p>
-                <p className="text-sm text-yellow-800">Revisa Raspberry, broker MQTT o bridge si esperabas datos en vivo</p>
-              </div>
-            </div>
-            <Link to="/settings">
-              <Button variant="outline" size="sm" className="gap-2">
-                <Settings className="h-4 w-4" />
-                Configurar MQTT
-              </Button>
-            </Link>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
           <div className="lg:col-span-1">
             <MQTTStatus
-              isConnected={stats.mqttConnected}
-              broker={mqttConfig?.host || 'EMQX Cloud (US-EAST-1)'}
+              isConnected={mqttConnected}
+              connectedSince={connectedSince}
+              broker={mqttConfig.host || 'EMQX Cloud (US-EAST-1)'}
               lastMessage={stats.lastTelemetryTs ?? undefined}
-              onConfigChange={setMqttConfig}
             />
           </div>
           <div className="lg:col-span-3 bg-gradient-to-r from-primary/10 to-primary/5 border border-primary/20 rounded-lg p-6">
@@ -162,10 +148,10 @@ const Dashboard = () => {
               </div>
               <div className="space-y-6">
                 <MQTTStatus
-                  isConnected={stats.mqttConnected}
+                  isConnected={mqttConnected}
+                  connectedSince={connectedSince}
                   broker={mqttConfig?.host || 'EMQX Cloud (US-EAST-1)'}
                   lastMessage={stats.lastTelemetryTs ?? undefined}
-                  onConfigChange={setMqttConfig}
                 />
               </div>
             </div>

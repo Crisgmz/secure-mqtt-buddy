@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { MQTTConfigPanel, MQTTConfig } from './MQTTConfigPanel';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
+import { useMqttConnection } from '@/contexts/MqttContext';
 
 interface AppSettings {
   theme: 'light' | 'dark' | 'system';
@@ -26,7 +27,8 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export const SettingsPage = () => {
   const { user, profile, isAdmin } = useAuth();
-  const [mqttConnected, setMqttConnected] = useState(false);
+  // Conexión MQTT GLOBAL (la misma que usa el Dashboard). Guardar aquí la reconecta.
+  const { connected: mqttConnected, setConfig: setMqttConfig } = useMqttConnection();
   const [settings, setSettings] = useState<AppSettings>(() => {
     const saved = localStorage.getItem('app_settings');
     return saved ? JSON.parse(saved) : DEFAULT_SETTINGS;
@@ -179,13 +181,7 @@ export const SettingsPage = () => {
                 <div className="mt-6">
                   <MQTTConfigPanel
                     isConnected={mqttConnected}
-                    onConnect={(config) => {
-                      setMqttConnected(true);
-                      console.log('MQTT Config:', config);
-                    }}
-                    onDisconnect={() => {
-                      setMqttConnected(false);
-                    }}
+                    onConnect={(config) => setMqttConfig(config)}
                   />
                 </div>
 
@@ -237,7 +233,7 @@ export const SettingsPage = () => {
                   <select
                     value={settings.theme}
                     onChange={(e) =>
-                      handleSettingChange('theme', e.target.value as any)
+                      handleSettingChange('theme', e.target.value as AppSettings['theme'])
                     }
                     className="w-full px-3 py-2 rounded-md border border-border bg-card text-foreground"
                   >
@@ -255,7 +251,7 @@ export const SettingsPage = () => {
                   <select
                     value={settings.language}
                     onChange={(e) =>
-                      handleSettingChange('language', e.target.value as any)
+                      handleSettingChange('language', e.target.value as AppSettings['language'])
                     }
                     className="w-full px-3 py-2 rounded-md border border-border bg-card text-foreground"
                   >

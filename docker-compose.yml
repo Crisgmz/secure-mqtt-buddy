@@ -5,16 +5,13 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: Dockerfile.frontend
+      dockerfile: Dockerfile
+      args:
+        - VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
+        - VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
+        - VITE_MQTT_BRIDGE_URL=${VITE_MQTT_BRIDGE_URL}
     ports:
-      - "5173:5173"
-    environment:
-      - VITE_SUPABASE_URL=${VITE_SUPABASE_URL}
-      - VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
-      - VITE_MQTT_BRIDGE_URL=${VITE_MQTT_BRIDGE_URL}
-    volumes:
-      - .:/app
-      - /app/node_modules
+      - "5173:80"
     networks:
       - somnoalert-net
     depends_on:

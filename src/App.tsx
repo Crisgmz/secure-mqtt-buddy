@@ -5,9 +5,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { MqttProvider } from "./contexts/MqttContext";
 import AdminLayout from "./components/AdminLayout";
 import Index from "./pages/Index";
 import Sessions from "./pages/Sessions";
+import SessionDetail from "./pages/SessionDetail";
+import Conductores from "./pages/Conductores";
+import Analitica from "./pages/Analitica";
 import Metrics from "./pages/Metrics";
 import Events from "./pages/Events";
 import Alerts from "./pages/Alerts";
@@ -35,19 +39,24 @@ const ProtectedRoutes = () => {
   }
 
   return (
-    <AdminLayout>
-      <Routes>
-        <Route path="/" element={<Index />} />
-        <Route path="/sessions" element={<Sessions />} />
-        <Route path="/metrics" element={<Metrics />} />
-        <Route path="/events" element={<Events />} />
-        <Route path="/alerts" element={<Alerts />} />
-        <Route path="/reports" element={<Reports />} />
-        <Route path="/devices" element={<Devices />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </AdminLayout>
+    <MqttProvider>
+      <AdminLayout>
+        <Routes>
+          <Route path="/" element={<Index />} />
+          <Route path="/sessions" element={<Sessions />} />
+          <Route path="/sessions/:sessionId" element={<SessionDetail />} />
+          <Route path="/conductores" element={<Conductores />} />
+          <Route path="/analitica" element={<Analitica />} />
+          <Route path="/metrics" element={<Metrics />} />
+          <Route path="/events" element={<Events />} />
+          <Route path="/alerts" element={<Alerts />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/devices" element={<Devices />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </AdminLayout>
+    </MqttProvider>
   );
 };
 

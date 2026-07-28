@@ -282,6 +282,36 @@ export type Database = {
         }
         Relationships: []
       }
+      drivers: {
+        Row: {
+          id: string
+          driver_code: string
+          name: string | null
+          license_number: string | null
+          phone: string | null
+          status: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          driver_code: string
+          name?: string | null
+          license_number?: string | null
+          phone?: string | null
+          status?: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          driver_code?: string
+          name?: string | null
+          license_number?: string | null
+          phone?: string | null
+          status?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           id: string
@@ -314,7 +344,19 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      driver_daily_metrics: {
+        Row: {
+          driver_id: string
+          day: string
+          minutes: number
+          avg_fatigue: number
+          max_fatigue: number
+          min_level_2: number
+          min_level_3: number
+          min_level_4: number
+        }
+        Relationships: []
+      }
     }
     Functions: {
       claim_device: {

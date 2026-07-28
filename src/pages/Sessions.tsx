@@ -1,37 +1,47 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
 import { FileText, RefreshCw, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { formatDateTime, shortSession, makeFleetLookup } from '@/lib/labels';
+import { formatDateTime, shortSession, makeFleetLookup, makeDriverLookup } from '@/lib/labels';
+import { useRegisteredVehicles } from '@/hooks/useRegisteredVehicles';
 
 type SessionRecord = Tables<'sessions'>;
 type DeviceRecord = Tables<'devices'>;
 
 const Sessions = () => {
+  const navigate = useNavigate();
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [drivers, setDrivers] = useState<{ driver_code: string; name: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchSessions = async () => {
     setLoading(true);
-    const [sessionsRes, devicesRes] = await Promise.all([
+    const [sessionsRes, devicesRes, driversRes] = await Promise.all([
       supabase
         .from('sessions')
         .select('*')
         .order('start_time', { ascending: false })
         .limit(50),
       supabase.from('devices').select('*'),
+      supabase.from('drivers').select('driver_code, name'),
     ]);
 
     if (!sessionsRes.error && sessionsRes.data) setSessions(sessionsRes.data as SessionRecord[]);
     if (!devicesRes.error && devicesRes.data) setDevices(devicesRes.data as DeviceRecord[]);
+    if (!driversRes.error && driversRes.data) setDrivers(driversRes.data as { driver_code: string; name: string | null }[]);
     setLoading(false);
   };
 
   useEffect(() => { fetchSessions(); }, []);
 
   const fleetLabel = useMemo(() => makeFleetLookup(devices), [devices]);
+  const driverLabel = useMemo(() => makeDriverLookup(drivers), [drivers]);
+  const { isRegistered } = useRegisteredVehicles();
+  // No mostrar sesiones de equipos que aún no se han agregado (la data no se borra).
+  const visibleSessions = useMemo(() => sessions.filter((s) => isRegistered(s.vehicle_id)), [sessions, isRegistered]);
 
   return (
     <div className="p-6">
@@ -67,14 +77,21 @@ const Sessions = () => {
             <tbody>
               {loading ? (
                 <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">Cargando...</td></tr>
-              ) : sessions.length === 0 ? (
+              ) : visibleSessions.length === 0 ? (
                 <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">
-                  No hay sesiones registradas aún.
+                  {sessions.length > 0
+                    ? 'Agrega el dispositivo en «Dispositivos» para ver sus sesiones.'
+                    : 'No hay sesiones registradas aún.'}
                 </td></tr>
-              ) : sessions.map(s => {
+              ) : visibleSessions.map(s => {
                 const { fleet, detail } = fleetLabel(s.vehicle_id);
+                const driver = driverLabel(s.driver_id);
                 return (
-                  <tr key={s.session_id} className="border-b border-border hover:bg-muted/30 transition-colors">
+                  <tr
+                    key={s.session_id}
+                    onClick={() => navigate(`/sessions/${s.session_id}`)}
+                    className="border-b border-border hover:bg-muted/30 transition-colors cursor-pointer"
+                  >
                     <td className="p-4 font-mono text-xs">{shortSession(s.session_id)}</td>
                     <td className="p-4">
                       <div className="flex items-center gap-2">
@@ -87,7 +104,12 @@ const Sessions = () => {
                         </div>
                       </div>
                     </td>
-                    <td className="p-4">{s.driver_id}</td>
+                    <td className="p-4">
+                      <p className="text-foreground">{driver.name}</p>
+                      {driver.detail && driver.detail !== driver.name && (
+                        <p className="text-[11px] text-muted-foreground font-mono">{driver.detail}</p>
+                      )}
+                    </td>
                     <td className="p-4 whitespace-nowrap">{formatDateTime(s.start_time)}</td>
                     <td className="p-4 whitespace-nowrap">{s.end_time ? formatDateTime(s.end_time) : 'En curso'}</td>
                     <td className="p-4">

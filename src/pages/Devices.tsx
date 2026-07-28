@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Cpu, Plus, Loader2, Wifi, WifiOff, Clock, Truck, User, Pencil, Ban, Power, AlertTriangle, Hash,
-  QrCode, Keyboard,
+  QrCode, Keyboard, Trash2,
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -18,6 +18,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import QrCodeScanner from '@/components/QrCodeScanner';
 import { parseDeviceQr } from '@/lib/deviceQr';
+import QRCode from 'qrcode';
 import { useToast } from '@/hooks/use-toast';
 
 interface Device {
@@ -74,12 +75,17 @@ const DevicesPage = () => {
   const [addTab, setAddTab] = useState<'scan' | 'manual'>('scan');
   const [deviceCode, setDeviceCode] = useState('');
   const [deviceName, setDeviceName] = useState('');
+  const [addFleet, setAddFleet] = useState('');
+  const [addDriver, setAddDriver] = useState('');
   const [claiming, setClaiming] = useState(false);
 
   // Modificar (nombre y número de flota) — los dispositivos no se eliminan.
   const [editing, setEditing] = useState<Device | null>(null);
   const [editName, setEditName] = useState('');
   const [editFleet, setEditFleet] = useState('');
+  const [editDriver, setEditDriver] = useState('');
+  const [qrCode, setQrCode] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const { data: devices = [], isLoading } = useQuery({
@@ -113,8 +119,56 @@ const DevicesPage = () => {
     };
   }, [user, queryClient]);
 
+  // Detección estilo domótica: vehículos que emiten telemetría AHORA (últimos 2 min).
+  const { data: onlineVehicleIds = [] } = useQuery({
+    queryKey: ['telemetry-online-vehicles'],
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const { data } = await supabase
+        .from('telemetry_raw')
+        .select('vehicle_id')
+        .gte('ts', since)
+        .order('ts', { ascending: false })
+        .limit(500);
+      return Array.from(
+        new Set(
+          (data ?? [])
+            .map((r) => (r as { vehicle_id: string | null }).vehicle_id)
+            .filter((x): x is string => !!x && x !== 'vehicle_unknown'),
+        ),
+      );
+    },
+  });
+
+  const normalize = (v: string) => v.trim().toLowerCase();
+  const registeredCodes = new Set<string>();
+  devices.forEach((d) => {
+    if (d.device_code) registeredCodes.add(normalize(d.device_code));
+    if (d.vehicle_id) registeredCodes.add(normalize(d.vehicle_id));
+  });
+  // En línea y aún sin registrar → disponibles para vincular.
+  const detectedDevices = onlineVehicleIds.filter((v) => !registeredCodes.has(normalize(v)));
+
+  // Set de vehículos transmitiendo AHORA (para el estado online confiable de cada
+  // dispositivo, sin depender solo de last_seen_at / servicio de heartbeat).
+  const onlineVehicleSet = new Set(onlineVehicleIds.map(normalize));
+  const deviceOnline = (d: Device) =>
+    isOnline(d) ||
+    (!!d.vehicle_id && onlineVehicleSet.has(normalize(d.vehicle_id))) ||
+    (!!d.device_code && onlineVehicleSet.has(normalize(d.device_code)));
+
+  const startPairing = (code: string) => {
+    setAddTab('manual');
+    setDeviceCode(code);
+    setDeviceName('');
+    setAddFleet('');
+    setAddDriver('');
+    setDialogOpen(true);
+  };
+
   const offlineDevices = devices.filter(
-    (d) => !isDisabled(d) && !!d.last_seen_at && !isOnline(d)
+    (d) => !isDisabled(d) && !!d.last_seen_at && !deviceOnline(d)
   );
 
   const openAddDialog = (open: boolean) => {
@@ -123,6 +177,8 @@ const DevicesPage = () => {
       setAddTab('scan');
       setDeviceCode('');
       setDeviceName('');
+      setAddFleet('');
+      setAddDriver('');
     }
   };
 
@@ -169,6 +225,17 @@ const DevicesPage = () => {
       return;
     }
 
+    // Guardar flota/conductor asignado si se indicaron al dar de alta.
+    if (addFleet.trim() || addDriver.trim()) {
+      await supabase
+        .from('devices')
+        .update({
+          fleet_number: addFleet.trim() || null,
+          driver_id: addDriver.trim() || null,
+        })
+        .eq('device_code', result.device_code ?? deviceCode);
+    }
+
     if (result.online) {
       toast({
         title: '✅ Dispositivo en línea y vinculado',
@@ -183,6 +250,8 @@ const DevicesPage = () => {
 
     setDeviceCode('');
     setDeviceName('');
+    setAddFleet('');
+    setAddDriver('');
     setDialogOpen(false);
     queryClient.invalidateQueries({ queryKey: ['devices'] });
   };
@@ -191,6 +260,7 @@ const DevicesPage = () => {
     setEditing(device);
     setEditName(device.name ?? '');
     setEditFleet(device.fleet_number ?? '');
+    setEditDriver(device.driver_id ?? '');
   };
 
   const handleEdit = async (e: React.FormEvent) => {
@@ -202,6 +272,7 @@ const DevicesPage = () => {
       .update({
         name: editName.trim() || null,
         fleet_number: editFleet.trim() || null,
+        driver_id: editDriver.trim() || null,
       })
       .eq('id', editing.id);
     setSaving(false);
@@ -230,6 +301,54 @@ const DevicesPage = () => {
       title: disabling ? 'Dispositivo inhabilitado' : 'Dispositivo habilitado',
       description: `${device.device_code} — el historial se conserva, no se elimina.`,
     });
+    queryClient.invalidateQueries({ queryKey: ['devices'] });
+  };
+
+  const showQr = async (device: Device) => {
+    setQrCode(device.device_code);
+    setQrDataUrl(null);
+    try {
+      const url = await QRCode.toDataURL(device.device_code, { width: 320, margin: 2 });
+      setQrDataUrl(url);
+    } catch {
+      toast({ title: 'No se pudo generar el QR', variant: 'destructive' });
+    }
+  };
+
+  const downloadQr = () => {
+    if (!qrDataUrl || !qrCode) return;
+    const a = document.createElement('a');
+    a.href = qrDataUrl;
+    a.download = `qr-${qrCode}.png`;
+    a.click();
+  };
+
+  const printQr = () => {
+    if (!qrDataUrl || !qrCode) return;
+    const w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write(
+      `<html><head><title>QR ${qrCode}</title></head><body style="text-align:center;font-family:sans-serif;padding:40px">` +
+      `<img src="${qrDataUrl}" style="width:300px;height:300px"/>` +
+      `<p style="font-family:monospace;font-size:18px;margin-top:12px">${qrCode}</p>` +
+      `</body></html>`,
+    );
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+
+  const handleDelete = async (device: Device) => {
+    const label = device.fleet_number || device.name || device.device_code;
+    if (typeof window !== 'undefined' && !window.confirm(
+      `¿Eliminar el dispositivo "${label}"? Esta acción no se puede deshacer.`,
+    )) return;
+    const { error } = await supabase.from('devices').delete().eq('id', device.id);
+    if (error) {
+      toast({ title: 'No se pudo eliminar', description: error.message, variant: 'destructive' });
+      return;
+    }
+    toast({ title: 'Dispositivo eliminado', description: label });
     queryClient.invalidateQueries({ queryKey: ['devices'] });
   };
 
@@ -309,6 +428,26 @@ const DevicesPage = () => {
                           onChange={(e) => setDeviceName(e.target.value)}
                         />
                       </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="add-fleet">Número de flota (opcional)</Label>
+                          <Input
+                            id="add-fleet"
+                            placeholder="Ej: FL-023"
+                            value={addFleet}
+                            onChange={(e) => setAddFleet(e.target.value.toUpperCase())}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="add-driver">Conductor asignado (opcional)</Label>
+                          <Input
+                            id="add-driver"
+                            placeholder="Ej: driver_007"
+                            value={addDriver}
+                            onChange={(e) => setAddDriver(e.target.value)}
+                          />
+                        </div>
+                      </div>
                     </div>
                     <DialogFooter>
                       <Button type="submit" disabled={claiming || !deviceCode.trim()}>
@@ -322,6 +461,29 @@ const DevicesPage = () => {
             </DialogContent>
           </Dialog>
         </div>
+
+        {detectedDevices.length > 0 && (
+          <Card className="p-4 border-metric-success/40 bg-metric-success/10">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-metric-success opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-metric-success" />
+              </span>
+              <p className="text-sm font-semibold text-foreground">Dispositivos detectados en línea</p>
+            </div>
+            <p className="text-xs text-muted-foreground mb-3">
+              Están transmitiendo ahora y no están vinculados. Haz clic para vincularlos a tu cuenta.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {detectedDevices.map((code) => (
+                <Button key={code} variant="outline" size="sm" className="gap-1 font-mono"
+                  onClick={() => startPairing(code)}>
+                  <Plus className="h-3 w-3" /> {code}
+                </Button>
+              ))}
+            </div>
+          </Card>
+        )}
 
         {offlineDevices.length > 0 && (
           <Card className="p-4 border-metric-warning/40 bg-metric-warning/10 flex items-start gap-3">
@@ -364,8 +526,15 @@ const DevicesPage = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {devices.map((device) => {
-              const online = isOnline(device);
+              const online = deviceOnline(device);
               const disabled = isDisabled(device);
+              // Si la fila aún no tiene vehicle_id pero el device_code está
+              // transmitiendo, ese código ES el identificador MQTT (campo `v`).
+              const mqttVehicle =
+                device.vehicle_id ??
+                (device.device_code && onlineVehicleSet.has(normalize(device.device_code))
+                  ? device.device_code
+                  : null);
               return (
                 <Card
                   key={device.id}
@@ -411,19 +580,28 @@ const DevicesPage = () => {
                     </div>
                     <div className="flex items-center gap-2">
                       <Truck className="h-3.5 w-3.5" />
-                      <span>Vehículo (MQTT): {device.vehicle_id ?? '—'}</span>
+                      <span>Vehículo (MQTT): {mqttVehicle ?? '—'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <User className="h-3.5 w-3.5" />
-                      <span>Último conductor: {device.driver_id ?? '—'}</span>
+                      <span>Conductor asignado: {device.driver_id ?? '—'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Clock className="h-3.5 w-3.5" />
-                      <span>{lastSeenText(device)}</span>
+                      <span>{online && !disabled ? 'Transmitiendo ahora' : lastSeenText(device)}</span>
                     </div>
                   </div>
 
                   <div className="flex justify-end gap-1 pt-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1"
+                      onClick={() => showQr(device)}
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      QR
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -454,6 +632,15 @@ const DevicesPage = () => {
                         Inhabilitar
                       </Button>
                     )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive gap-1"
+                      onClick={() => handleDelete(device)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Eliminar
+                    </Button>
                   </div>
                 </Card>
               );
@@ -496,6 +683,19 @@ const DevicesPage = () => {
                     onChange={(e) => setEditName(e.target.value)}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-driver">Conductor asignado</Label>
+                  <Input
+                    id="edit-driver"
+                    placeholder="Ej: driver_007"
+                    value={editDriver}
+                    onChange={(e) => setEditDriver(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Conductor asignado por defecto a esta unidad. Cada sesión igual registra
+                    quién condujo realmente, así que la asignación no es fija.
+                  </p>
+                </div>
               </div>
               <DialogFooter>
                 <Button type="submit" disabled={saving}>
@@ -504,6 +704,38 @@ const DevicesPage = () => {
                 </Button>
               </DialogFooter>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* QR del dispositivo (para escanear en la PC o imprimir) */}
+        <Dialog open={!!qrCode} onOpenChange={(open) => { if (!open) { setQrCode(null); setQrDataUrl(null); } }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <QrCode className="h-5 w-5 text-primary" /> Código QR del dispositivo
+              </DialogTitle>
+              <DialogDescription>
+                Escanéalo con la cámara al «Agregar dispositivo», o imprímelo y pégalo en el equipo.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col items-center gap-4 py-2">
+              {qrDataUrl ? (
+                <img src={qrDataUrl} alt={`QR ${qrCode}`} className="w-64 h-64 rounded-lg border border-border bg-white p-2" />
+              ) : (
+                <div className="w-64 h-64 flex items-center justify-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                </div>
+              )}
+              <p className="font-mono text-sm text-foreground">{qrCode}</p>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={downloadQr} disabled={!qrDataUrl} className="gap-2">
+                  Descargar
+                </Button>
+                <Button variant="outline" onClick={printQr} disabled={!qrDataUrl} className="gap-2">
+                  Imprimir
+                </Button>
+              </div>
+            </div>
           </DialogContent>
         </Dialog>
       </div>

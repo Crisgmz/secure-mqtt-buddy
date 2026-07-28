@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, Activity, AlertTriangle, FileText,
-  Database, Settings, Menu, X, Shield, BarChart2, Cpu, LogOut
+  Database, Settings, Menu, X, Shield, BarChart2, Cpu, LogOut, Users, BarChart3
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -10,7 +10,9 @@ import { useAuth } from '@/contexts/AuthContext';
 const navItems = [
   { to: '/', label: 'Monitor en Vivo', icon: Activity },
   { to: '/sessions', label: 'Sesiones', icon: FileText },
+  { to: '/conductores', label: 'Conductores', icon: Users },
   { to: '/metrics', label: 'Métricas', icon: LayoutDashboard },
+  { to: '/analitica', label: 'Analítica', icon: BarChart3 },
   { to: '/events', label: 'Eventos', icon: Database },
   { to: '/alerts', label: 'Alertas de Emergencia', icon: AlertTriangle },
   { to: '/reports', label: 'Histórico y Reportes', icon: BarChart2 },

@@ -9,9 +9,10 @@ import {
 } from 'recharts';
 import {
   paramLabel, emergencyLabel, resolutionLabel,
-  formatDateTime, formatSeconds, formatMinutes, shortSession, makeFleetLookup,
+  formatDateTime, formatSeconds, formatMinutes, shortSession, makeFleetLookup, makeDriverLookup,
 } from '@/lib/labels';
-import { exportReportToPdf } from '@/lib/pdfReport';
+import { printProReport } from '@/lib/printReport';
+import { useRegisteredVehicles } from '@/hooks/useRegisteredVehicles';
 
 type SessionRecord = Tables<'sessions'>;
 type EventRecord = Tables<'events'>;
@@ -66,16 +67,21 @@ const Reports = () => {
   const [alerts,   setAlerts]   = useState<AlertRecord[]>([]);
   const [metrics,  setMetrics]  = useState<MetricTrend[]>([]);
   const [devices,  setDevices]  = useState<DeviceRecord[]>([]);
+  const [drivers,  setDrivers]  = useState<{ driver_code: string; name: string | null }[]>([]);
   const [loading,  setLoading]  = useState(false);
 
   const fleetLabel = useMemo(() => makeFleetLookup(devices), [devices]);
+  const driverLabel = useMemo(() => makeDriverLookup(drivers), [drivers]);
+  const { isRegistered } = useRegisteredVehicles();
+  // Solo sesiones de equipos registrados (la data de no-agregados no se muestra).
+  const visibleSessions = useMemo(() => sessions.filter((s) => isRegistered(s.vehicle_id)), [sessions, isRegistered]);
 
   const fetchAll = async (from: string, to: string) => {
     setLoading(true);
     const fromTs = `${from}T00:00:00`;
     const toTs   = `${to}T23:59:59`;
 
-    const [{ data: s }, { data: e }, { data: a }, { data: m }, { data: d }] = await Promise.all([
+    const [{ data: s }, { data: e }, { data: a }, { data: m }, { data: d }, { data: dr }] = await Promise.all([
       supabase.from('sessions')
         .select('*')
         .gte('start_time', fromTs).lte('start_time', toTs)
@@ -95,6 +101,7 @@ const Reports = () => {
         .order('ts', { ascending: true })
         .limit(2000),
       supabase.from('devices').select('*'),
+      supabase.from('drivers').select('driver_code, name'),
     ]);
 
     if (s) setSessions(s as SessionRecord[]);
@@ -102,6 +109,7 @@ const Reports = () => {
     if (a) setAlerts(a as AlertRecord[]);
     if (m) setMetrics(m as unknown as MetricTrend[]);
     if (d) setDevices(d as DeviceRecord[]);
+    if (dr) setDrivers(dr as { driver_code: string; name: string | null }[]);
     setLoading(false);
   };
 
@@ -109,8 +117,8 @@ const Reports = () => {
 
   const applyFilter = () => setApplied({ from: dateFrom, to: dateTo });
 
-  const avgMaxFatigue = sessions.length > 0
-    ? Math.round(sessions.reduce((sum, s) => sum + s.max_fatigue, 0) / sessions.length)
+  const avgMaxFatigue = visibleSessions.length > 0
+    ? Math.round(visibleSessions.reduce((sum, s) => sum + s.max_fatigue, 0) / visibleSessions.length)
     : 0;
 
   const trendData = useMemo(() => {
@@ -141,7 +149,7 @@ const Reports = () => {
 
   const exportCSV = () => {
     const header = 'sesion,unidad_flota,vehiculo_id,conductor,inicio,fin,fatiga_maxima,alertas';
-    const rows = sessions.map(s =>
+    const rows = visibleSessions.map(s =>
       [
         s.session_id,
         fleetLabel(s.vehicle_id).fleet,
@@ -163,36 +171,41 @@ const Reports = () => {
   };
 
   const exportPDF = () => {
-    exportReportToPdf({
-      title: `SomnoAlert — Reporte ${applied.from} a ${applied.to}`,
+    printProReport({
+      title: `Reporte de fatiga — ${applied.from} a ${applied.to}`,
+      period: `${applied.from} a ${applied.to}`,
       generatedAt: new Date().toLocaleString('es-ES'),
-      sections: [
+      kpis: [
+        { label: 'Sesiones', value: String(visibleSessions.length), tone: 'neutral' },
         {
-          heading: 'Resumen ejecutivo',
-          lines: [
-            `- Sesiones: ${sessions.length}`,
-            `- Fatiga maxima promedio: ${avgMaxFatigue}%`,
-            `- Alertas de emergencia: ${alerts.length}`,
-            `- Eventos registrados: ${events.length}`,
-          ],
+          label: 'Fatiga máx. promedio',
+          value: `${avgMaxFatigue}%`,
+          tone: avgMaxFatigue >= 60 ? 'danger' : avgMaxFatigue >= 40 ? 'warn' : 'ok',
         },
-        {
-          heading: `Sesiones (${sessions.length})`,
-          lines: sessions.map(s =>
-            `${shortSession(s.session_id)} | ${fleetLabel(s.vehicle_id).fleet} | ${s.driver_id} | ` +
-            `${formatDateTime(s.start_time)} a ${s.end_time ? formatDateTime(s.end_time) : 'En curso'} | ` +
-            `Fatiga max ${s.max_fatigue}% | ${s.alert_count} alertas`
-          ),
-        },
-        ...(alerts.length > 0 ? [{
-          heading: `Alertas de emergencia (${alerts.length})`,
-          lines: alerts.map(a =>
-            `${formatDateTime(a.ts)} | ${emergencyLabel(a.emergency_type)} | ` +
-            `${shortSession(a.session_id)} | ${a.resolved_at ? 'Resuelta' : 'Activa'}`
-          ),
-        }] : []),
+        { label: 'Alertas de emergencia', value: String(alerts.length), tone: alerts.length > 0 ? 'danger' : 'ok' },
+        { label: 'Eventos registrados', value: String(events.length), tone: 'neutral' },
       ],
-    }, `somnolert-${applied.from}_${applied.to}.pdf`);
+      sessions: visibleSessions.map((s) => ({
+        session: shortSession(s.session_id),
+        fleet: fleetLabel(s.vehicle_id).fleet,
+        driver: driverLabel(s.driver_id).name,
+        start: formatDateTime(s.start_time),
+        end: s.end_time ? formatDateTime(s.end_time) : 'En curso',
+        duration: s.end_time
+          ? formatMinutes(Math.round((new Date(s.end_time).getTime() - new Date(s.start_time).getTime()) / 60000))
+          : '—',
+        fatigue: s.max_fatigue,
+        alerts: s.alert_count,
+      })),
+      alerts: alerts.map((a) => ({
+        date: formatDateTime(a.ts),
+        type: emergencyLabel(a.emergency_type),
+        session: shortSession(a.session_id),
+        duration: a.duration_seconds ? formatSeconds(a.duration_seconds) : '—',
+        status: a.resolved_at ? 'Resuelta' : 'Activa',
+        resolution: resolutionLabel(a.resolution_type),
+      })),
+    });
   };
 
   const tooltipStyle = {
@@ -208,7 +221,7 @@ const Reports = () => {
           <BarChart2 className="h-6 w-6 text-primary" />
           <div>
             <h1 className="text-2xl font-bold text-foreground">Histórico y Reportes</h1>
-            <p className="text-sm text-muted-foreground">Análisis por rango de fechas</p>
+            <p className="text-sm text-muted-foreground">Período {applied.from} — {applied.to}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -217,7 +230,7 @@ const Reports = () => {
             variant="outline"
             size="sm"
             className="gap-2"
-            disabled={loading || sessions.length === 0}
+            disabled={loading || visibleSessions.length === 0}
           >
             <Download className="h-4 w-4" /> Exportar CSV
           </Button>
@@ -226,7 +239,7 @@ const Reports = () => {
             variant="outline"
             size="sm"
             className="gap-2"
-            disabled={loading || sessions.length === 0}
+            disabled={loading || visibleSessions.length === 0}
           >
             <FileText className="h-4 w-4" /> Exportar PDF
           </Button>
@@ -266,7 +279,7 @@ const Reports = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard
           title="Sesiones"
-          value={sessions.length}
+          value={visibleSessions.length}
           icon={<FileText className="h-4 w-4" />}
           color="info"
         />
@@ -351,7 +364,7 @@ const Reports = () => {
       <div className="bg-card rounded-xl border border-border overflow-hidden">
         <div className="p-4 border-b border-border">
           <h2 className="text-sm font-semibold text-foreground">
-            Sesiones en el Período ({sessions.length})
+            Sesiones en el Período ({visibleSessions.length})
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -373,13 +386,13 @@ const Reports = () => {
                 <tr>
                   <td colSpan={8} className="p-8 text-center text-muted-foreground">Cargando...</td>
                 </tr>
-              ) : sessions.length === 0 ? (
+              ) : visibleSessions.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-8 text-center text-muted-foreground">
                     No hay sesiones en este período.
                   </td>
                 </tr>
-              ) : sessions.map(s => {
+              ) : visibleSessions.map(s => {
                 const duration = s.end_time
                   ? Math.round(
                       (new Date(s.end_time).getTime() - new Date(s.start_time).getTime()) / 60000
@@ -392,7 +405,7 @@ const Reports = () => {
                   >
                     <td className="p-4 font-mono text-xs">{shortSession(s.session_id)}</td>
                     <td className="p-4">{fleetLabel(s.vehicle_id).fleet}</td>
-                    <td className="p-4">{s.driver_id}</td>
+                    <td className="p-4">{driverLabel(s.driver_id).name}</td>
                     <td className="p-4 whitespace-nowrap">{formatDateTime(s.start_time)}</td>
                     <td className="p-4 whitespace-nowrap">
                       {s.end_time ? formatDateTime(s.end_time) : 'En curso'}

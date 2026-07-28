@@ -1,51 +1,41 @@
 import { useEffect, useState } from 'react';
-import { Wifi, WifiOff, Cloud, Activity, Settings } from 'lucide-react';
+import { Wifi, WifiOff, Cloud, Activity } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { MQTTConfigPanel, MQTTConfig } from './MQTTConfigPanel';
 
 interface MQTTStatusProps {
   isConnected?: boolean;
+  /** Momento (Date.now()) en que se conecto; el uptime se calcula desde aqui. */
+  connectedSince?: number | null;
   lastMessage?: string;
   broker?: string;
-  onConfigChange?: (config: MQTTConfig) => void;
 }
 
 export const MQTTStatus = ({
   isConnected = false,
+  connectedSince = null,
   lastMessage,
   broker = 'EMQX Cloud',
-  onConfigChange,
 }: MQTTStatusProps) => {
   const [uptime, setUptime] = useState('0s');
-  const [messageCount, setMessageCount] = useState(0);
+  const [messageCount] = useState(0);
 
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-
-    if (isConnected) {
-      interval = setInterval(() => {
-        setUptime((prev) => {
-          const match = prev.match(/(\d+)([smh])/);
-          if (!match) return 'connected';
-
-          let [, num, unit] = match;
-          let seconds = parseInt(num);
-
-          if (unit === 'm') seconds *= 60;
-          if (unit === 'h') seconds *= 3600;
-
-          seconds++;
-
-          if (seconds < 60) return `${seconds}s`;
-          if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-          return `${Math.floor(seconds / 3600)}h`;
-        });
-      }, 1000);
+    if (!isConnected || !connectedSince) {
+      setUptime('0s');
+      return;
     }
 
+    const tick = () => {
+      const seconds = Math.max(0, Math.floor((Date.now() - connectedSince) / 1000));
+      if (seconds < 60) setUptime(`${seconds}s`);
+      else if (seconds < 3600) setUptime(`${Math.floor(seconds / 60)}m`);
+      else setUptime(`${Math.floor(seconds / 3600)}h`);
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [isConnected]);
+  }, [isConnected, connectedSince]);
 
   return (
     <div className="bg-card border border-border rounded-lg p-4 space-y-3">
@@ -102,13 +92,6 @@ export const MQTTStatus = ({
           Última telemetría: {new Date(lastMessage).toLocaleString('es-DO')}
         </div>
       )}
-
-      <div className="pt-2 border-t border-border">
-        <MQTTConfigPanel
-          isConnected={isConnected}
-          onConnect={onConfigChange}
-        />
-      </div>
     </div>
   );
 };

@@ -1,0 +1,22 @@
+# ============================================================
+# MQTT WebSocket Bridge (scripts/mqtt-bridge.mjs) — Coolify
+# También sirve para el servicio opcional MQTT→Supabase:
+# en Coolify, crear otra app con este mismo Dockerfile y
+# sobrescribir el comando de inicio:
+#   node scripts/mqtt-supabase-service.mjs
+# ============================================================
+
+FROM node:20-alpine
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY scripts scripts
+
+EXPOSE 8787
+
+CMD ["node", "scripts/mqtt-bridge.mjs"]

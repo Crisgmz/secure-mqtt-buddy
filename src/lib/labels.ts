@@ -213,3 +213,27 @@ export const makeFleetLookup = (devices: FleetDevice[]) => {
     };
   };
 };
+
+// ── Conductor ───────────────────────────────────────────────────────
+// Resuelve el driver_id crudo (que viene en sessions/telemetria, p. ej.
+// "driver_007") al nombre registrado en la tabla `drivers`.
+
+interface DriverEntry {
+  driver_code: string;
+  name: string | null;
+}
+
+const normalizeDriverCode = (value: string) => value.trim().toLowerCase();
+
+export const makeDriverLookup = (drivers: DriverEntry[]) => {
+  const map = new Map<string, string>();
+  for (const d of drivers) {
+    if (d.driver_code) map.set(normalizeDriverCode(d.driver_code), d.name || d.driver_code);
+  }
+  return (driverId: string | null | undefined): { name: string; detail: string | null } => {
+    if (!driverId) return { name: '—', detail: null };
+    const name = map.get(normalizeDriverCode(driverId));
+    if (!name) return { name: driverId, detail: null };
+    return { name, detail: driverId };
+  };
+};
