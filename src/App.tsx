@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { APP_VIEWS } from "./lib/views";
 import { MqttProvider } from "./contexts/MqttContext";
 import AdminLayout from "./components/AdminLayout";
 import Index from "./pages/Index";
@@ -22,6 +23,17 @@ import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
+
+// Bloquea una vista si el usuario no la tiene en allowed_views y lo manda a
+// su primera vista permitida.
+const RequireView = ({ view, children }: { view: string; children: React.ReactNode }) => {
+  const { canView } = useAuth();
+  if (!canView(view)) {
+    const fallback = APP_VIEWS.find((v) => canView(v.key));
+    return <Navigate to={fallback ? fallback.path : '/auth'} replace />;
+  }
+  return <>{children}</>;
+};
 
 const ProtectedRoutes = () => {
   const { session, loading } = useAuth();
@@ -42,17 +54,17 @@ const ProtectedRoutes = () => {
     <MqttProvider>
       <AdminLayout>
         <Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/sessions" element={<Sessions />} />
-          <Route path="/sessions/:sessionId" element={<SessionDetail />} />
-          <Route path="/conductores" element={<Conductores />} />
-          <Route path="/analitica" element={<Analitica />} />
-          <Route path="/metrics" element={<Metrics />} />
-          <Route path="/events" element={<Events />} />
-          <Route path="/alerts" element={<Alerts />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/devices" element={<Devices />} />
-          <Route path="/settings" element={<Settings />} />
+          <Route path="/" element={<RequireView view="monitor"><Index /></RequireView>} />
+          <Route path="/sessions" element={<RequireView view="sessions"><Sessions /></RequireView>} />
+          <Route path="/sessions/:sessionId" element={<RequireView view="sessions"><SessionDetail /></RequireView>} />
+          <Route path="/conductores" element={<RequireView view="conductores"><Conductores /></RequireView>} />
+          <Route path="/analitica" element={<RequireView view="analitica"><Analitica /></RequireView>} />
+          <Route path="/metrics" element={<RequireView view="metrics"><Metrics /></RequireView>} />
+          <Route path="/events" element={<RequireView view="events"><Events /></RequireView>} />
+          <Route path="/alerts" element={<RequireView view="alerts"><Alerts /></RequireView>} />
+          <Route path="/reports" element={<RequireView view="reports"><Reports /></RequireView>} />
+          <Route path="/devices" element={<RequireView view="devices"><Devices /></RequireView>} />
+          <Route path="/settings" element={<RequireView view="settings"><Settings /></RequireView>} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </AdminLayout>

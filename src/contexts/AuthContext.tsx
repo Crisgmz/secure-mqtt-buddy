@@ -10,6 +10,8 @@ export interface Profile {
   full_name: string | null;
   role: UserRole;
   company_name: string | null;
+  /** Claves de vista permitidas (src/lib/views.ts). null = todas las de su rol. */
+  allowed_views: string[] | null;
 }
 
 interface AuthContextValue {
@@ -19,6 +21,8 @@ interface AuthContextValue {
   /** true mientras no se confirme lo contrario (antes de correr la migración de roles todos son admin) */
   isAdmin: boolean;
   loading: boolean;
+  /** true si el usuario puede abrir la vista con esa clave (ver src/lib/views.ts) */
+  canView: (viewKey: string) => boolean;
   signOut: () => Promise<void>;
 }
 
@@ -28,6 +32,7 @@ const AuthContext = createContext<AuthContextValue>({
   profile: null,
   isAdmin: true,
   loading: true,
+  canView: () => true,
   signOut: async () => {},
 });
 
@@ -72,6 +77,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           // Si la columna role aún no existe (migración pendiente), tratamos al usuario como admin
           role: row.role === 'empresa' ? 'empresa' : 'admin',
           company_name: (row.company_name as string) ?? null,
+          allowed_views: Array.isArray(row.allowed_views) ? (row.allowed_views as string[]) : null,
         });
       });
     return () => { cancelled = true; };
@@ -81,14 +87,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     await supabase.auth.signOut();
   };
 
+  const isAdmin = profile ? profile.role === 'admin' : true;
+
+  // Un admin ve todo; allowed_views null = sin restricción (cuentas previas a
+  // la migración). Con lista, solo las claves incluidas.
+  const canView = (viewKey: string) => {
+    if (isAdmin) return true;
+    if (!profile || profile.allowed_views === null) return true;
+    return profile.allowed_views.includes(viewKey);
+  };
+
   return (
     <AuthContext.Provider
       value={{
         session,
         user: session?.user ?? null,
         profile,
-        isAdmin: profile ? profile.role === 'admin' : true,
+        isAdmin,
         loading,
+        canView,
         signOut,
       }}
     >

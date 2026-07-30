@@ -1,28 +1,18 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import {
-  LayoutDashboard, Activity, AlertTriangle, FileText,
-  Database, Settings, Menu, X, Shield, BarChart2, Cpu, LogOut, Users, BarChart3
-} from 'lucide-react';
+import { Menu, X, Shield, LogOut } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
-
-const navItems = [
-  { to: '/', label: 'Monitor en Vivo', icon: Activity },
-  { to: '/sessions', label: 'Sesiones', icon: FileText },
-  { to: '/conductores', label: 'Conductores', icon: Users },
-  { to: '/metrics', label: 'Métricas', icon: LayoutDashboard },
-  { to: '/analitica', label: 'Analítica', icon: BarChart3 },
-  { to: '/events', label: 'Eventos', icon: Database },
-  { to: '/alerts', label: 'Alertas de Emergencia', icon: AlertTriangle },
-  { to: '/reports', label: 'Histórico y Reportes', icon: BarChart2 },
-  { to: '/devices', label: 'Dispositivos', icon: Cpu },
-  { to: '/settings', label: 'Configuración', icon: Settings },
-];
+import { APP_VIEWS } from '@/lib/views';
 
 const AdminLayout = ({ children }: { children: React.ReactNode }) => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const { user, isAdmin, signOut } = useAuth();
+  const { user, isAdmin, canView, signOut } = useAuth();
+
+  // Solo se listan las vistas que el usuario tiene permitidas.
+  const navItems = APP_VIEWS
+    .filter((v) => canView(v.key))
+    .map((v) => ({ to: v.path, label: v.label, icon: v.icon }));
 
   return (
     <div className="min-h-screen flex bg-background">

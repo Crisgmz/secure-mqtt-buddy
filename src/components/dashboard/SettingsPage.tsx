@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Settings, Save, RotateCcw, Wifi, Palette, Database, Bell, UserCircle, ShieldCheck, Building2 } from 'lucide-react';
+import { Settings, Save, RotateCcw, Wifi, Palette, Database, Bell, UserCircle, ShieldCheck, Building2, Users } from 'lucide-react';
+import UserManagement from './UserManagement';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -73,11 +74,17 @@ export const SettingsPage = () => {
         {/* Tabs — el usuario administrativo ve la configuración técnica (MQTT);
             la cuenta de empresa solo sus preferencias de operación. */}
         <Tabs defaultValue="account" className="w-full">
-          <TabsList className={`grid w-full ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'}`}>
+          <TabsList className={`grid w-full ${isAdmin ? 'grid-cols-6' : 'grid-cols-4'}`}>
             <TabsTrigger value="account" className="gap-2">
               <UserCircle className="h-4 w-4" />
               <span className="hidden sm:inline">Cuenta</span>
             </TabsTrigger>
+            {isAdmin && (
+              <TabsTrigger value="users" className="gap-2">
+                <Users className="h-4 w-4" />
+                <span className="hidden sm:inline">Usuarios</span>
+              </TabsTrigger>
+            )}
             {isAdmin && (
               <TabsTrigger value="mqtt" className="gap-2">
                 <Wifi className="h-4 w-4" />
@@ -162,6 +169,13 @@ export const SettingsPage = () => {
               </p>
             </Card>
           </TabsContent>
+
+          {/* Users Tab (solo usuario administrativo) */}
+          {isAdmin && (
+            <TabsContent value="users" className="mt-6 space-y-6">
+              <UserManagement />
+            </TabsContent>
+          )}
 
           {/* MQTT Tab (solo usuario administrativo) */}
           {isAdmin && (

@@ -7,6 +7,11 @@ const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const FALLBACK_SUPABASE_URL = 'https://sobbmcoovyddstcqcpjn.supabase.co';
 const FALLBACK_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_AAfK9SZWZWAEUtswo7DvNw_ndokm4kG';
 
+// Exportadas para clientes secundarios (p. ej. alta de usuarios sin tocar la
+// sesión del admin en Configuración > Usuarios).
+export const RESOLVED_SUPABASE_URL = SUPABASE_URL || FALLBACK_SUPABASE_URL;
+export const RESOLVED_SUPABASE_KEY = SUPABASE_PUBLISHABLE_KEY || FALLBACK_SUPABASE_PUBLISHABLE_KEY;
+
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 

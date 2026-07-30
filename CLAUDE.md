@@ -60,11 +60,12 @@ Topic: `test/connection`
 ## Supabase tables (dashboard-defined — `supabase/migrations/`)
 
 Migrations (run in order in Supabase SQL Editor):
-`20260713120000_auth_and_devices.sql`, then `20260719090000_roles_fleet_devices.sql`.
+`20260713120000_auth_and_devices.sql`, then `20260719090000_roles_fleet_devices.sql`,
+then `20260728000000_user_view_permissions.sql`.
 
 | Table | Purpose |
 |-------|---------|
-| profiles | One per auth.users row, auto-created by trigger on signup. `role`: `admin` (technical/MQTT config) or `empresa` (fleet operation only; default for new signups). `company_name` optional. |
+| profiles | One per auth.users row, auto-created by trigger on signup. `role`: `admin` (technical/MQTT config) or `empresa` (fleet operation only; default for new signups). `company_name` optional. `allowed_views` (text[]): view keys the user may open (see `src/lib/views.ts`); NULL = all views; admins ignore it. Admins can list/update all profiles (RLS via `is_admin()` SECURITY DEFINER). |
 | devices | Device linking: `device_code` (unique; defaults to MQTT `v`/vehicle_id), `user_id`, `last_seen_at`, `fleet_number` (company fleet numbering shown in Sessions/Devices), `disabled_at` (soft-disable; DELETE policy removed — devices are never deleted). Online = last_seen_at < 2 min |
 
 - Auth: email/password via Supabase Auth. All routes except `/auth` require session
@@ -75,6 +76,11 @@ Migrations (run in order in Supabase SQL Editor):
   pending row that auto-links when the device first publishes. `mqtt-supabase-service.mjs`
   calls RPC `device_heartbeat` on every MQTT message to refresh `last_seen_at`.
 - Data-table read policies are `TO authenticated` (anon can no longer read).
+- Per-view permissions: Settings > Usuarios (admin only) creates `empresa` accounts with a
+  checklist of allowed views (signup via a secondary non-persistent Supabase client so the
+  admin session survives; metadata → trigger fills `allowed_views`). Sidebar filters and
+  routes guard via `canView()` in AuthContext + `RequireView` in `App.tsx`. Role is NEVER
+  taken from signup metadata (privilege escalation guard).
 - Driver–vehicle pairing is per session (not fixed): each `sessions` row records both IDs,
   so a driver can rotate between fleet units.
 

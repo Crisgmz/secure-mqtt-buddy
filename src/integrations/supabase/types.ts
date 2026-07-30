@@ -319,6 +319,7 @@ export type Database = {
           full_name: string | null
           role: string
           company_name: string | null
+          allowed_views: string[] | null
           created_at: string
           updated_at: string
         }
@@ -328,6 +329,7 @@ export type Database = {
           full_name?: string | null
           role?: string
           company_name?: string | null
+          allowed_views?: string[] | null
           created_at?: string
           updated_at?: string
         }
@@ -337,6 +339,7 @@ export type Database = {
           full_name?: string | null
           role?: string
           company_name?: string | null
+          allowed_views?: string[] | null
           created_at?: string
           updated_at?: string
         }
